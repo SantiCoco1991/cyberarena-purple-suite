@@ -19984,3 +19984,266 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     row2.insertBefore(btnO, row2.firstChild);
   }
 })();
+/* ============================================================================
+   UPGRADE REALISMO TOTAL (PUNTOS 1, 2 Y 3):
+   1. TAB AUTOCOMPLETE REAL POR PREFIJO EN TODAS LAS CONSOLAS (SIN REGALAR EN VACÍO)
+   2. ELIMINAR BOTONES DE EJECUCIÓN DIRECTA PARA OBLIGAR A ESCRIBIR COMANDOS
+   3. TABLA TEÓRICA 100% ESPECÍFICA POR TEMA DE SALA Y TAREA EN ACADEMIA
+   ============================================================================ */
+(function initStrictTerminalRealismAndFullTheory() {
+  // Diccionario global de comandos reales (Linux, Windows, SOC, Redes, Cloud, Pentest)
+  const GLOBAL_REAL_COMMANDS = [
+    'ls -la', 'cat', 'grep -rnw', 'head -n 20', 'tail -f', 'find / -perm -4000 2>/dev/null',
+    'ps aux', 'netstat -ano', 'ss -tunap', 'uname -a', 'whoami', 'id', 'sudo -l', 'stat /etc/crontab',
+    'ausearch -m EXECVE -ts recent', 'chmod u-s', 'last -aiF', 'sha256sum', 'strings -n 8',
+    'whois', 'urlscan', 'curl -I', 'curl -s', 'dig +short', 'ping -c 3',
+    'splunk "index=security | stats count by src_ip"', 'snort -r', 'tshark -r', 'eml-headers',
+    'wevtutil qe Security', 'sysmon-hunt --lsass', 'volatility3 -f captura_ram.dmp windows.pslist',
+    'volatility3 -f captura_ram.dmp windows.malfind', 'yara64 -r', 'pe-info', 'procmon-sim', 'netmon-sim', 'extract-iocs',
+    'nmap -sC -sV', 'nmap -sV -F', 'nmap -p- --open', 'gobuster dir -u', 'whatweb -v', 'nikto -h',
+    'sqlmap -u', 'hydra -l', 'impacket-GetUserSPNs', 'impacket-psexec', 'hashcat -m 13100',
+    'chisel client', 'proxychains', 'burp-repeater', 'burp-intruder', 'jwt_tool', 'msfconsole',
+    'show ip bgp summary', 'show ip ospf neighbor', 'display interface brief', 'show access-lists', 'show crypto isakmp sa',
+    'entra-signin-audit', 'entra-tokens', 'cloudtrail-audit', 'kql-query', 'kubectl get pods -A -o wide',
+    'kubectl auth can-i --list', 'docker inspect', 'falco-k8s-audit', 'ausearch-suid', 'sigma-verify-hit',
+    'llm-guard --scan-prompt', 'trufflehog git', 'agent-audit --tools-check'
+  ];
+
+  // 1. AUTOCOMPLETADO TAB REAL EN TODAS LAS CONSOLAS (SOLO SI HAY PREFIJO ESCRITO)
+  function attachRealTabAutocomplete(inputEl, scopeContainer) {
+    if (!inputEl || inputEl.dataset.realTabBound) return;
+    inputEl.dataset.realTabBound = '1';
+
+    inputEl.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      const raw = inputEl.value;
+      const trimmedLeft = raw.replace(/^\s+/, '');
+      // Si está vacío, en una terminal real TAB no inventa comandos
+      if (!trimmedLeft) return;
+
+      const low = trimmedLeft.toLowerCase();
+
+      // Recolectar comandos contextuales visibles en esa tarjeta + diccionario global
+      const contextCmds = [];
+      if (scopeContainer) {
+        scopeContainer.querySelectorAll('code, .cmd-pill-hint, button').forEach(el => {
+          const txt = (el.textContent || '').replace(/^[▶🔒✅$]\s*(\d+\.\s*)?/, '').trim();
+          if (txt && txt.length >= 2 && txt.length <= 85 && !txt.includes('Ejecutar') && !txt.includes('Limpiar')) {
+            contextCmds.push(txt);
+          }
+        });
+      }
+
+      const pool = [...new Set([...contextCmds, ...GLOBAL_REAL_COMMANDS])];
+      const matches = pool.filter(c => c.toLowerCase().startsWith(low));
+
+      if (matches.length === 1) {
+        inputEl.value = matches[0];
+      } else if (matches.length > 1) {
+        // Calcular prefijo común más largo entre coincidencias
+        let common = matches[0];
+        for (let i = 1; i < matches.length; i++) {
+          let j = 0;
+          while (j < common.length && j < matches[i].length && common[j].toLowerCase() === matches[i][j].toLowerCase()) {
+            j++;
+          }
+          common = common.slice(0, j);
+        }
+        if (common.length > trimmedLeft.length) {
+          inputEl.value = common;
+        } else {
+          // Ciclar entre las coincidencias que empiezan exactamente por esas letras
+          const idx = (parseInt(inputEl.dataset.tabMatchIdx || '0', 10)) % matches.length;
+          inputEl.value = matches[idx];
+          inputEl.dataset.tabMatchIdx = String(idx + 1);
+        }
+      }
+    }, true);
+
+    inputEl.addEventListener('input', function () {
+      inputEl.dataset.tabMatchIdx = '0';
+    });
+  }
+
+  // 2. CONVERTIR BOTONES DE COMANDOS EN ETIQUETAS INFORMATIVAS (SIN CLIC QUE EJECUTE SOLO)
+  function convertQuickCmdButtonsToNonClickableGuides() {
+    // A. Consolas de SIEM, Academia y Malware
+    ['siemQuickCmds', 'labQuickCmds'].forEach(boxId => {
+      const box = document.getElementById(boxId);
+      if (!box) return;
+      box.querySelectorAll('button').forEach(btn => {
+        const lbl = btn.textContent.trim();
+        const span = document.createElement('span');
+        span.className = 'pill cmd-pill-hint';
+        span.style.cssText = 'font-family:Consolas,monospace; font-size:0.75rem; border-color:#334155; color:#93c5fd; cursor:default; user-select:text;';
+        span.textContent = lbl;
+        btn.replaceWith(span);
+      });
+    });
+
+    // B. Paso 1 dentro de las tarjetas de Academia (quitar botones que ejecutaban comandos)
+    document.querySelectorAll('#roomTasksContainer .step-box').forEach(sb => {
+      sb.querySelectorAll('button').forEach(btn => {
+        const oc = (btn.getAttribute('onclick') || '').toLowerCase();
+        if (oc.includes('execlabcmd')) {
+          const cleanTxt = btn.textContent.replace(/^▶\s*/, '').trim();
+          const tag = document.createElement('code');
+          tag.className = 'cmd-pill-hint';
+          tag.style.cssText = 'background:#050811; border:1px solid #334155; padding:0.2rem 0.45rem; border-radius:5px; color:#fde047; font-size:0.75rem;';
+          tag.textContent = cleanTxt;
+          btn.replaceWith(tag);
+        }
+      });
+    });
+
+    // C. Pentesting Ético (convertir botones de pasos en guías visuales)
+    const ptView = document.getElementById('viewPentest');
+    if (ptView) {
+      ptView.querySelectorAll('button[id^="ptStepBtn_"]').forEach(btn => {
+        const div = document.createElement('div');
+        div.className = 'spec-card-box';
+        div.style.cssText = 'margin-bottom:0; padding:0.5rem 0.65rem; border-color:#334155;';
+        div.innerHTML = btn.innerHTML;
+        btn.replaceWith(div);
+      });
+    }
+
+    // D. Vincular TAB real a todos los inputs de consola visibles
+    document.querySelectorAll('#siemConsoleInput, #labConsoleInput, #mwConsoleInput, #specInteractiveInput, #ptConsoleInput, #ptRedInput, #thmCmdInput').forEach(inp => {
+      const container = inp.closest('.panel, .spec-card-box, .modal');
+      attachRealTabAutocomplete(inp, container);
+    });
+  }
+
+  // 3. TABLA TEÓRICA 100% ESPECÍFICA POR TEMA DE SALA Y TAREA EN MODO ACADEMIA
+  function getFullDomainTheoryTable(room, tNum) {
+    const t = (room.title || '').toLowerCase();
+    const trk = room.track || 'SOC1';
+
+    if (trk === 'SOC2') {
+      if (t.includes('memoria') || t.includes('lsass')) {
+        return {
+          title: `📘 Teoría Forense RAM & LSASS · ${room.title}`,
+          intro: 'El análisis de memoria volátil permite descubrir inyecciones de shellcode sin archivos en disco y detectar volcados de credenciales sobre LSASS.',
+          rows: [
+            { cmd: 'volatility3 -f captura_ram.dmp windows.pslist', desc: 'Lista todos los procesos activos en memoria y su jerarquía PPID.' },
+            { cmd: 'volatility3 -f captura_ram.dmp windows.malfind', desc: 'Detecta regiones de memoria inyectadas con permisos PAGE_EXECUTE_READWRITE (RWX).' },
+            { cmd: 'sha256sum dump_1.bin', desc: 'Calcula el hash criptográfico del volcado extraído para cotejarlo en VirusTotal/MalwareBazaar.' }
+          ],
+          tip: 'Un proceso legítimo como rundll32.exe abriendo handle 0x1010 sobre lsass.exe indica robo de credenciales.'
+        };
+      }
+      if (t.includes('c2') || t.includes('dns')) {
+        return {
+          title: `📘 Teoría C2 Beaconing & Túneles DNS · ${room.title}`,
+          intro: 'Los atacantes mantienen comunicación encubierta mediante balizaje periódico (beaconing) o encapsulando datos en subdominios DNS TXT.',
+          rows: [
+            { cmd: 'tshark -r captura_c2.pcap -Y "dns || http"', desc: 'Filtra paquetes DNS y HTTP para observar intervalos regulares y consultas TXT largas.' },
+            { cmd: 'snort -r captura_c2.pcap', desc: 'Evalúa firmas IDS de alta prioridad sobre tráfico de red sospechoso.' },
+            { cmd: 'whois <IP>', desc: 'Identifica el ASN y reputación del servidor de Comando y Control.' }
+          ],
+          tip: 'Fíjate en la regularidad del tiempo entre paquetes (ej. cada 15.0s exactos) y en la entropía de los subdominios.'
+        };
+      }
+      // Threat Hunting / Persistencia Linux & Windows en SOC2
+      return {
+        title: `📘 Teoría Threat Hunting & Persistencia · ${room.title}`,
+        intro: 'El Threat Hunting busca proactivamente huellas de ejecución y persistencia en el sistema operativo que evadieron las alertas automáticas.',
+        rows: [
+          { cmd: 'ausearch -m EXECVE -ts recent', desc: 'Consulta los eventos de auditoría del kernel Linux (auditd) para ver comandos ejecutados.' },
+          { cmd: 'stat /etc/crontab /etc/ld.so.preload', desc: 'Inspecciona fechas de modificación (MACB) y permisos en rutas críticas de persistencia.' },
+          { cmd: 'last -aiF && ss -tunap', desc: 'Cruza el historial de sesiones SSH con los sockets TCP/UDP establecidos y su PID.' }
+        ],
+        tip: 'Revisa siempre permisos 777 en archivos cron o scripts ejecutados por root desde /tmp o /dev/shm.'
+      };
+    }
+
+    if (trk === 'NET') {
+      return {
+        title: `📘 Teoría Redes Multi-Vendor & Perímetro · ${room.title}`,
+        intro: 'El diagnóstico estructurado de red valida primero capa física/enlace y luego adyacencias de enrutamiento (BGP/OSPF), ACLs y túneles IPsec.',
+        rows: [
+          { cmd: 'show ip bgp summary / show ip ospf neighbor', desc: 'Verifica sesiones BGP (Established) y vecindades OSPF (FULL) en Cisco/Teldat.' },
+          { cmd: 'display interface brief', desc: 'Comprueba estado físico (Phy) y de protocolo (Proto) en equipos Huawei VRP.' },
+          { cmd: 'show access-lists / show crypto isakmp sa', desc: 'Audita reglas de filtrado ACL y el estado de túneles VPN IPsec (QM_IDLE).' }
+        ],
+        tip: 'Si una sesión OSPF se queda en EXSTART, verifica que ambos extremos tengan configurado el mismo MTU.'
+      };
+    }
+
+    if (trk === 'CLOUD' || trk === 'AISEC') {
+      return {
+        title: `📘 Teoría Cloud, Identidad & AI Security · ${room.title}`,
+        intro: 'En la nube y en arquitecturas con modelos LLM, la seguridad depende del control estricto de identidades (IAM/RBAC) y el aislamiento de entradas.',
+        rows: [
+          { cmd: 'entra-signin-audit / aws cloudtrail', desc: 'Detecta viajes imposibles, robo de tokens PRT y creación de llaves IAM no autorizadas.' },
+          { cmd: 'kubectl auth can-i --list / docker inspect', desc: 'Audita permisos excesivos en Kubernetes y montajes peligrosos como docker.sock.' },
+          { cmd: 'llm-guard --scan-prompt / trufflehog', desc: 'Detecta Indirect Prompt Injection en RAG y credenciales filtradas en repositorios.' }
+        ],
+        tip: 'Exige siempre MFA resistente a phishing y aprobación humana (HITL) en acciones críticas de agentes IA.'
+      };
+    }
+
+    if (['OFF', 'PT1', 'WEB1', 'RED'].includes(trk)) {
+      return {
+        title: `📘 Teoría Pentesting Ético & Explotación · ${room.title}`,
+        intro: 'La metodología ofensiva profesional exige mapear puertos y tecnologías antes de validar fallos web, de credenciales o escalación de privilegios.',
+        rows: [
+          { cmd: 'nmap -sC -sV <IP>', desc: 'Escanea puertos abiertos, versiones exactas de servicios y scripts NSE seguros.' },
+          { cmd: 'gobuster dir -u <URL> / whatweb -v', desc: 'Identifica tecnologías web y descubre rutas ocultas o respaldos (.bak).' },
+          { cmd: 'sqlmap -u <URL> / sudo -l / burp-repeater', desc: 'Valida inyecciones SQL, fallos IDOR/XSS o binarios escalables a root.' }
+        ],
+        tip: 'Documenta cada comando ejecutado y su evidencia para sustentar el puntaje CVSS v3.1.'
+      };
+    }
+
+    return {
+      title: `📘 Teoría Operativa SOC L1 · ${room.title}`,
+      intro: 'En el triaje SOC Nivel 1 validamos cabeceras, reputación de infraestructura, eventos de Windows y correlación SIEM antes de contener.',
+      rows: [
+        { cmd: 'eml-headers / urlscan <URL>', desc: 'Audita SPF/DKIM/DMARC en correos y detona enlaces sospechosos en sandbox.' },
+        { cmd: 'wevtutil qe Security / ps aux / netstat -ano', desc: 'Inspecciona Event IDs (4624, 4625, 4688), procesos vivos y conexiones salientes.' },
+        { cmd: 'splunk "stats count by src_ip" / whois <IP>', desc: 'Correlaciona ráfagas de eventos en el SIEM y verifica titularidad/ASN de IPs.' }
+      ],
+      tip: 'Verifica siempre si el evento corresponde a una tarea programada legítima antes de aislar un servidor.'
+    };
+  }
+
+  const prevRenderRoomStrict = window.renderActiveRoom;
+  if (typeof prevRenderRoomStrict === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderRoomStrict.apply(this, arguments);
+
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : null;
+      const tNum = state.activeLabTaskNum || 1;
+      const theoryPanel = document.getElementById('academyTheoryLessonPanel');
+
+      if (room && theoryPanel) {
+        const specTheory = getFullDomainTheoryTable(room, tNum);
+        const topic = (typeof TASK_TOPICS !== 'undefined' && TASK_TOPICS[(tNum - 1) % TASK_TOPICS.length]) || `Tarea ${tNum}`;
+
+        theoryPanel.innerHTML = [
+          '\x3cdiv style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.4rem;">',
+          `  \x3cstrong style="color:#38bdf8; font-size:0.9rem;">${specTheory.title} · \x3cspan style="color:#4ade80;">Tarea ${tNum}: ${topic}\x3c/span>\x3c/strong>`,
+          '  \x3cbutton type="button" class="btn btn-sm" onclick="const b=document.getElementById(\'academyTheoryBody\'); b.style.display=b.style.display===\'none\'?\'block\':\'none\';">📖 Mostrar / Ocultar Teoría\x3c/button>',
+          '\x3c/div>',
+          '\x3cdiv id="academyTheoryBody">',
+          `  \x3cp style="font-size:0.8rem; color:#e2e8f0; line-height:1.48; margin-bottom:0.55rem;">${specTheory.intro}\x3c/p>`,
+          '  \x3cdiv style="display:flex; flex-direction:column; gap:0.3rem; margin-bottom:0.5rem;">',
+          specTheory.rows.map(r => ` \x3cdiv style="display:grid; grid-template-columns:230px 1fr; gap:0.5rem; align-items:center; background:#050811; border:1px solid #1e293b; border-radius:6px; padding:0.35rem 0.55rem; font-size:0.76rem;"> \x3ccode style="color:#4ade80; font-weight:700;">${r.cmd}\x3c/code> \x3cspan style="color:#cbd5e1;">${r.desc}\x3c/span> \x3c/div>`).join(''),
+          '  \x3c/div>',
+          `  \x3cdiv style="font-size:0.75rem; color:#fde68a; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.35); border-radius:6px; padding:0.4rem 0.55rem;">💡 \x3cstrong>Consejo Técnico:\x3c/strong> ${specTheory.tip}\x3c/div>`,
+          '\x3c/div>'
+        ].join('\n');
+      }
+
+      convertQuickCmdButtonsToNonClickableGuides();
+    };
+  }
+
+  setInterval(convertQuickCmdButtonsToNonClickableGuides, 500);
+  setTimeout(convertQuickCmdButtonsToNonClickableGuides, 200);
+})();
