@@ -1,0 +1,582 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberArena SOC &amp; NetDevOps — Plataforma Interactiva</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-badge">CYBERARENA</div>
+    <div>
+      <h1>SOC &amp; NetDevOps — Simulador Operativo</h1>
+      <small>300 Salas Progresivas · CyberSentinel SIEM · Entrega de Turno &amp; Kits Forenses Dinámicos</small>
+    </div>
+  </div>
+  <div class="top-controls">
+    <button type="button" class="btn btn-amber" onclick="openStudyGuideModal()">🧭 Guía de Estudio &amp; Guardia</button>
+    <button type="button" class="btn btn-primary" style="background:linear-gradient(90deg,#0284c7,#7c3aed); border:none;" onclick="openMetricsRadarModal()">📊 Radar &amp; Métricas</button>
+    <button type="button" class="btn" style="border-color:#10b981; color:#6ee7b7;" onclick="openInterviewModal()">🎤 Entrevista SOC L1</button>
+    <button type="button" id="hardcoreModeBtn" class="btn" onclick="toggleHardcoreMode()" title="Oculta las pistas X-Ray y otorga Doble XP">🎓 X-Ray: ON</button>
+
+    <button type="button" class="btn btn-primary" onclick="openCheatsheetModal()">📘 Chuleta Táctica</button>
+    <button type="button" class="btn" onclick="openHandoverModal()">📋 Relevo / Turno</button>
+    <button type="button" class="btn btn-green" onclick="openBackupModal()">💾 Respaldo</button>
+    <button type="button" class="btn" onclick="exportMarkdownReport()">📄 Exportar MD</button>
+    <button type="button" class="btn" onclick="copyMarkdownToClipboard()">📋 Copiar MD</button>
+  </div>
+</header>
+
+<div class="status-strip">
+  <div style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center;">
+    <span class="pill"><span id="shiftDot" class="dot dot-yellow"></span> <strong id="shiftStateLabel">Turno Listo</strong></span>
+    <span class="pill">⏳ Turno:
+      <select id="shiftDurationSelect" onchange="changeShiftDuration(this.value)" style="width:auto; padding:0.1rem 0.35rem; font-size:0.78rem;">
+        <option value="7200">2 horas</option>
+        <option value="3600">1 hora</option>
+        <option value="2700">45 min</option>
+        <option value="1800" selected>30 min</option>
+        <option value="900">15 min</option>
+      </select>
+      <strong id="shiftRemainingDisplay">30:00</strong>
+    </span>
+    <span class="pill">⏱️ Acumulado: <strong id="shiftTimerDisplay">00:00:00</strong></span>
+    <span class="pill">🎲 Ritmo:
+      <select id="paceSelect" onchange="changePace(this.value)" style="width:auto; padding:0.1rem 0.35rem; font-size:0.78rem;">
+        <option value="random_real" selected>Aleatorio Real (Dinámico)</option>
+        <option value="calm_rand">Calmo (Aleatorio)</option>
+        <option value="normal_rand">Normal (Aleatorio)</option>
+        <option value="heavy_rand">Mucho Trabajo (Aleatorio)</option>
+      </select>
+      <span id="liveRegimeBadge" style="color:#7dd3fc; font-weight:700;">· En espera</span>
+    </span>
+    <button type="button" id="toggleShiftBtn" class="btn btn-sm btn-green" onclick="toggleShift()">▶️ Iniciar Turno</button>
+    <button type="button" class="btn btn-sm" onclick="resetCurrentShift()" title="Reinicia el bloque de turno sin borrar tu progreso">🔄 Reiniciar Turno</button>
+  </div>
+  <div style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center;">
+    <span class="pill">⭐ XP: <strong id="xpDisplay">0</strong></span>
+    <span class="pill">✅ Cerradas: <strong id="closedCountDisplay">0</strong></span>
+    <span class="pill">⚡ MTTR Prom: <strong id="mttrDisplay">--</strong></span>
+    <span class="pill">🎯 Precisión: <strong id="accuracyDisplay">--</strong></span>
+    <span class="pill" style="border-color:#166534; color:#86efac;">💾 <span id="autosaveStamp">Guardado local activo</span></span>
+  </div>
+</div>
+
+<div class="container">
+  <div class="mode-tabs">
+    <button type="button" id="tabBtnSiem" class="mode-tab active" onclick="switchMainMode('siem')">🛡️ Consola SIEM (Guardia en Vivo)</button>
+    <button type="button" id="tabBtnAcademy" class="mode-tab" onclick="switchMainMode('academy')">🎓 Modo Academia (300 Salas + X-Ray)</button>
+    <button type="button" id="tabBtnSpecialized" class="mode-tab" onclick="switchMainMode('specialized')">🧪 Módulos Especializados (7 Labs)</button>
+    <button type="button" id="tabBtnMalware" class="mode-tab" onclick="switchMainMode('malware')">🦠 Análisis de Malware (5 Fases · 50 Casos)</button>
+  </div>
+
+  <!-- ==================== MODO SIEM ==================== -->
+  <div id="viewSiem">
+    <div class="siem-banner" id="siemBannerBox">
+      <div>
+        <strong>CyberSentinel SIEM — Cola de Operaciones SOC L1/L2</strong>
+        <div id="siemBannerSub" style="font-size:0.8rem; color:var(--text-muted);">
+          Cada alerta adapta sus herramientas forenses (EDR, Snort/Wireshark, Splunk SPL, Phishing EML o 7 Labs). Si llega una <strong>Critical</strong>, salta un pop-up prioritario y tu alerta actual pasa a <strong>On Hold</strong>.
+        </div>
+      </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-primary" onclick="assignNextAvailableAlert()">⚡ Asignar Siguiente Alerta</button>
+        <button type="button" class="btn btn-sm" onclick="spawnIncomingAlert(true, false, false)">🚨 Simular Alerta</button>
+        <button type="button" class="btn btn-sm btn-red" onclick="spawnIncomingAlert(true, false, true)">🔥 Simular Crítica</button>
+        <button type="button" class="btn btn-sm" style="background:#4f46e5; border-color:#818cf8; color:#fff;" onclick="launchInfiniteSiemCampaign()">⛓️ Campaña APT (3 Fases)</button>
+        <button type="button" class="btn btn-sm btn-amber" onclick="openHandoverModal()">📋 Entregar Turno</button>
+      </div>
+
+    </div>
+
+    <div class="assigned-box" id="assignedAlertBanner"></div>
+
+    <div class="panel" id="siemQueuePanel">
+      <div class="panel-title">
+        <span>📥 Cola de Alertas SIEM (<span id="queueCounter">0</span> registros)</span>
+        <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+          <button type="button" id="fltAll" class="btn btn-sm btn-primary" onclick="setSiemStatusFilter('ALL')">Todas</button>
+          <button type="button" id="fltAwaiting" class="btn btn-sm" onclick="setSiemStatusFilter('Awaiting action')">Awaiting</button>
+          <button type="button" id="fltOnHold" class="btn btn-sm" onclick="setSiemStatusFilter('On Hold')">⏸️ On Hold</button>
+          <button type="button" id="fltClosed" class="btn btn-sm" onclick="setSiemStatusFilter('Closed')">Closed</button>
+          <input type="text" id="siemSearchInput" placeholder="Buscar alerta, IP, host..." oninput="renderSiemQueue()" style="width:210px;" />
+        </div>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Hora</th>
+              <th>Nombre de Alerta</th>
+              <th>Severidad</th>
+              <th>Estado</th>
+              <th>Veredicto</th>
+              <th>Asignado a</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="siemTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="siemWorkspace" style="display:none; margin-top:1rem;">
+      <div class="panel" style="border-color: var(--accent);">
+        <div class="panel-title">
+          <div>
+            <span id="wsAlertTitle" style="font-size:1rem; color:var(--accent);"></span>
+            <div id="wsAlertMeta" style="font-size:0.78rem; color:var(--text-muted); font-weight:400; margin-top:0.2rem;"></div>
+          </div>
+          <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-amber" onclick="putCurrentAlertOnHold()">⏸️ Pasar a On Hold</button>
+            <button type="button" class="btn btn-sm" onclick="openEditAlertModal(state.assignedAlertId)">✏️ Edit Alert</button>
+            <button type="button" class="btn btn-sm" onclick="hideWorkspaceToQueue()">⬆️ Ver Cola</button>
+          </div>
+        </div>
+
+        <div class="siem-investigation-grid">
+          <div>
+            <div style="background:var(--bg-input); border:1px solid var(--border); border-radius:8px; padding:0.75rem; font-size:0.82rem;">
+              <strong>📋 Resumen del Incidente &amp; Artefactos:</strong>
+              <p id="wsSummary" style="margin-top:0.3rem; color:#cbd5e1;"></p>
+              <div id="wsIocChips" style="display:flex; flex-wrap:wrap; gap:0.4rem; margin-top:0.55rem;"></div>
+            </div>
+            <div id="wsMitreKillChain" style="margin-top:0.65rem;"></div>
+         <div id="wsEdrTreeContainer"></div>
+
+            <div id="wsSandboxContainer"></div>
+            <div id="wsAdvancedForensicsSuite"></div>
+
+            <div style="margin-top:0.75rem;">
+
+              <div class="panel-title" style="margin-bottom:0.4rem;">
+                <span>💻 Consola Forense &amp; Enriquecimiento</span>
+                <span style="font-size:0.75rem; color:var(--text-muted);">Kit dinámico según origen de la alerta</span>
+              </div>
+              <div class="console-box" id="siemConsoleOutput"></div>
+              <div class="quick-cmds" id="siemQuickCmds"></div>
+              <div class="console-input-row">
+                <input type="text" id="siemConsoleInput" placeholder="Ejecuta un comando del kit o pulsa TAB para autocompletar..." onkeydown="handleConsoleKeydown(event, 'siem')" />
+                <button type="button" class="btn btn-primary" onclick="runSiemCommand()">Ejecutar</button>
+              </div>
+              <div class="tab-hint-bar">
+                <span>Pulsa <span class="kbd-tag">TAB</span> para autocompletar archivos, comandos del kit o IOCs.</span>
+                <span id="siemTabHint" style="color:#7dd3fc;"></span>
+              </div>
+
+              <div class="xray-console-card" id="siemConsoleXrayBox"></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="xray-box" id="wsXrayBox"></div>
+
+            <div style="background:var(--bg-input); border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-top:0.75rem; font-size:0.82rem;">
+              <strong>✅ Checklist de Triage L1 (4 Pasos):</strong>
+              <div id="wsChecklist" style="display:flex; flex-direction:column; gap:0.4rem; margin-top:0.5rem;"></div>
+            </div>
+
+            <div style="background:var(--bg-input); border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-top:0.75rem;">
+              <div class="panel-title" style="margin-bottom:0.3rem;">
+                <span>⚡ Playbooks SOAR &amp; Cierre de Caso</span>
+                <span style="font-size:0.74rem; color:var(--text-muted);">Cierra y regresa a cola</span>
+              </div>
+              <div class="soar-grid" id="soarGrid"></div>
+              <div class="xray-box" id="soarXrayPreview" style="margin-top:0.65rem;"></div>
+            </div>
+
+            <div class="tuning-panel" id="tuningPanelBox">
+              <div class="panel-title" style="margin-bottom:0.25rem;">
+                <span>🎛️ Tuning / Excepción de Falso Positivo</span>
+                <span id="tuningBadgeStatus" style="font-size:0.74rem; color:var(--accent);">Guía activa</span>
+              </div>
+              <div id="tuningContextAlert"></div>
+              <div style="font-size:0.75rem; color:var(--text-muted);">Plantillas rápidas para redactar la regla:</div>
+              <div class="tuning-templates" id="tuningTemplatesRow"></div>
+              <div style="display:flex; gap:0.4rem; margin-top:0.55rem;">
+                <input type="text" id="tuningRuleInput" placeholder="Ej: Excluir host PC-NETOPS01 + dominio github.com verificado" oninput="onTuningInputChange()" />
+                <button type="button" class="btn btn-sm btn-primary" onclick="addTuningRule()">Guardar Regla</button>
+              </div>
+              <div class="xray-console-card" id="tuningXrayBox" style="margin-top:0.65rem;"></div>
+              <div id="tuningRulesList" style="margin-top:0.6rem; color:var(--text-muted); font-size:0.76rem;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODO ACADEMIA (300 SALAS) ==================== -->
+  <div id="viewAcademy" style="display:none;">
+    <div class="academy-layout">
+      <div class="panel">
+        <div class="panel-title">
+          <span>📚 Catálogo (300 Salas)</span>
+          <span id="academyProgressBadge" style="font-size:0.76rem; color:var(--accent);">0/6000 tareas</span>
+        </div>
+        <label style="font-size:0.76rem; color:var(--text-muted);">Ruta de Especialización:</label>
+        <select id="trackSelect" onchange="renderRoomList()" style="margin-top:0.25rem; margin-bottom:0.5rem;">
+          <option value="SOC1">1. SOC Nivel 1 — Triage &amp; SIEM (60 salas)</option>
+          <option value="SOC2">2. SOC Nivel 2 — IR, EDR &amp; Threat Hunting (60 salas)</option>
+          <option value="NET">3. Redes &amp; Multi-Vendor Cisco/Huawei/Teldat (60 salas)</option>
+          <option value="CLOUD">4. Cloud Security &amp; Azure/Entra ID (60 salas)</option>
+          <option value="OFF">5. Pentesting &amp; Análisis de Vulnerabilidades (60 salas)</option>
+        </select>
+        <input type="text" id="roomSearchInput" placeholder="Filtrar sala por tema..." oninput="renderRoomList()" />
+        <div class="room-list" id="roomListContainer"></div>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="panel">
+          <div class="panel-title">
+            <span id="activeRoomTitle">Sala SOC1-01</span>
+            <span id="activeRoomProgress" style="font-size:0.78rem; color:var(--green);">0/20</span>
+          </div>
+          <p id="activeRoomDesc" style="font-size:0.81rem; color:var(--text-muted); margin-bottom:0.65rem;"></p>
+          <div class="task-list" id="roomTasksContainer"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>🖥️ Consola de Laboratorio + X-Ray</span>
+            <button type="button" class="btn btn-sm" onclick="clearLabConsole()">Limpiar</button>
+          </div>
+          <div class="console-box" id="labConsoleOutput"></div>
+          <div class="quick-cmds" id="labQuickCmds"></div>
+          <div class="console-input-row">
+            <input type="text" id="labConsoleInput" placeholder="Escribe comando (ej: ls -la, whois 185.220.101.44, cat evidencia_1.log)" onkeydown="handleConsoleKeydown(event, 'lab')" />
+            <button type="button" class="btn btn-primary" onclick="runLabCommand()">Ejecutar</button>
+          </div>
+          <div class="tab-hint-bar">
+            <span>Pulsa <span class="kbd-tag">TAB</span> para autocompletar comandos de laboratorio.</span>
+            <span id="labTabHint" style="color:#7dd3fc;"></span>
+          </div>
+          <div class="xray-console-card" id="labXrayBox"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MÓDULOS ESPECIALIZADOS (7 LABS) ==================== -->
+  <div id="viewSpecialized" style="display:none;">
+    <div class="siem-banner">
+      <div>
+        <strong>🧪 Laboratorio de Módulos Especializados (Separado del SIEM · Conectado a la Cola)</strong>
+                <div style="font-size:0.8rem; color:var(--text-muted);">
+          Practica <strong>Honeypot</strong>, <strong>Red Team</strong>, <strong>Threat Hunting</strong>, <strong>Detector de Anomalías</strong>, <strong>Pipeline Antiphishing</strong>, <strong>Ingeniería Inversa</strong> y <strong>Firewall</strong>, y envía alertas o hallazgos directo a la Consola SIEM.
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-primary" style="background:linear-gradient(90deg,#0284c7,#9333ea); border:none;" onclick="generateInfiniteSpecExercises(3)">♾️ Generar +3 Escenarios Únicos en Lab</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="switchMainMode('siem')">🛡️ Ir a Consola SIEM</button>
+      </div>
+    </div>
+
+
+
+
+    <div class="spec-grid">
+      <div class="panel">
+        <div class="panel-title"><span>🧭 7 Módulos Prácticos</span></div>
+        <div style="display:flex; flex-direction:column; gap:0.45rem;" id="specNavList">
+          <button type="button" id="specNav_honeypot" class="spec-nav-btn active" onclick="selectSpecializedModule('honeypot')"><span>🍯 1. Honeypot</span><span class="badge badge-awaiting">SSH/SMB</span></button>
+          <button type="button" id="specNav_redteam" class="spec-nav-btn" onclick="selectSpecializedModule('redteam')"><span>⚔️ 2. Red Team</span><span class="badge badge-tp">MITRE</span></button>
+          <button type="button" id="specNav_hunting" class="spec-nav-btn" onclick="selectSpecializedModule('hunting')"><span>🔎 3. Threat Hunting</span><span class="badge badge-progress">Búsqueda</span></button>
+          <button type="button" id="specNav_anomaly" class="spec-nav-btn" onclick="selectSpecializedModule('anomaly')"><span>📈 4. Detector Anomalías</span><span class="badge badge-onhold">UEBA</span></button>
+          <button type="button" id="specNav_antiphishing" class="spec-nav-btn" onclick="selectSpecializedModule('antiphishing')"><span>🛡️ 5. Pipeline Antiphishing</span><span class="badge badge-awaiting">SMTP/URL</span></button>
+          <button type="button" id="specNav_reverse" class="spec-nav-btn" onclick="selectSpecializedModule('reverse')"><span>🧬 6. Ingeniería Inversa</span><span class="badge badge-progress">PE/Strings</span></button>
+          <button type="button" id="specNav_firewall" class="spec-nav-btn" onclick="selectSpecializedModule('firewall')"><span>🧱 7. Firewall &amp; ACLs</span><span class="badge badge-closed">WAN/DMZ</span></button>
+        </div>
+      </div>
+
+      <div class="panel" id="specWorkspacePanel"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MÓDULO DEDICADO: ANÁLISIS DE MALWARE (100% LOCAL Y SIMULADO) ==================== -->
+  <div id="viewMalware" style="display:none;">
+    <div class="siem-banner" style="background: linear-gradient(90deg, #0f172a, #31102f); border-color: #c026d3;">
+      <div>
+        <strong>🦠 Laboratorio de Análisis de Malware — Ciclo de 5 Fases (100% Local y Simulado)</strong>
+        <div style="font-size:0.8rem; color:var(--text-muted);">
+          Entorno educativo aislado en tu navegador (no ejecuta ni afecta nada en tu equipo real). Cada caso incluye su <strong>Kit Forense dedicado, Consola Interactiva y Guía X-Ray Paso a Paso</strong> además de las 5 fases e informe técnico.
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-amber" onclick="sendMalwareCaseToSiem(false)">📡 Enviar Caso a SIEM</button>
+        <button type="button" class="btn btn-sm btn-red" onclick="sendMalwareCaseToSiem(true)">⚡ Enviar y Abrir en SIEM</button>
+      </div>
+    </div>
+
+    <div class="mw-layout">
+      <div class="panel">
+        <div class="panel-title">
+          <span>🗂️ Muestras Simuladas (50 Casos)</span>
+          <span id="mwProgressBadge" style="font-size:0.76rem; color:#e879f9;">0/50 analizados</span>
+        </div>
+        <select id="mwFamilyFilter" onchange="renderMalwareList()" style="margin-bottom:0.45rem;">
+          <option value="ALL">Todas las familias / tipos (50)</option>
+          <option value="InfoStealer">InfoStealer / Robo de Credenciales</option>
+          <option value="Loader / Dropper">Loader / Dropper</option>
+          <option value="RAT / Backdoor">RAT / Acceso Remoto</option>
+          <option value="Ransomware Sim">Simulación Ransomware / Wiper</option>
+          <option value="Script / Macro">Script / Macro / LNK</option>
+        </select>
+                <input type="text" id="mwSearchInput" placeholder="Buscar muestra, mutex, familia..." oninput="renderMalwareList()" />
+        <button type="button" class="btn btn-sm btn-primary" style="width:100%; margin-top:0.45rem; background:linear-gradient(90deg,#9333ea,#c026d3); border:none;" onclick="generateInfiniteMalwareBatch(5)">
+          ♾️ Generar +5 Muestras Únicas (Local)
+        </button>
+        <div class="room-list" id="mwSampleList" style="max-height:66vh;"></div>
+
+      </div>
+
+      <div class="panel" id="mwWorkspacePanel"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: GUÍA DE ESTUDIO & MÉTODO DE GUARDIA SOC ==================== -->
+<div class="modal-backdrop" id="studyGuideModal" style="z-index:118;">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 style="color:#fbbf24;">🧭 Guía Completa de Aprendizaje &amp; Método de Guardia SOC</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('studyGuideModal')">✕</button>
+    </div>
+
+    <div style="display:flex; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.85rem;">
+      <button type="button" id="gTabBtn1" class="btn btn-sm btn-primary" onclick="switchGuideTab('rutina')">1. Rutina de Estudio (Academia + Guardia)</button>
+      <button type="button" id="gTabBtn2" class="btn btn-sm" onclick="switchGuideTab('protocolo')">2. Protocolo 5 Pasos en SIEM</button>
+      <button type="button" id="gTabBtn3" class="btn btn-sm" onclick="switchGuideTab('criticas')">3. Alertas Críticas, On Hold &amp; Trampas</button>
+      <button type="button" id="gTabBtn4" class="btn btn-sm" onclick="switchGuideTab('plan')">4. Plan Semanal &amp; Qué Aprendes</button>
+    </div>
+
+    <div id="guideContentArea"></div>
+
+    <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.85rem;">
+      <button type="button" class="btn btn-primary" onclick="closeModal('studyGuideModal')">✅ Entendido, volver a practicar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: ENTREGA DE TURNO DEL COMPAÑERO (AL INICIAR) ==================== -->
+<div class="modal-backdrop" id="incomingHandoverModal" style="z-index:115;">
+  <div class="modal" style="max-width:600px; border-color:#38bdf8;">
+    <div class="modal-header">
+      <h3 style="color:#38bdf8;">📋 Entrega de Guardia — Turno Anterior</h3>
+      <span class="badge badge-progress">RELEVO ENTRANTE</span>
+    </div>
+    <div id="incomingHandoverBody" style="font-size:0.83rem;"></div>
+    <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.9rem; flex-wrap:wrap;">
+      <button type="button" class="btn" onclick="closeModal('incomingHandoverModal')">Cancelar</button>
+      <button type="button" class="btn btn-green" onclick="acceptIncomingHandoverAndStart()">✅ Recibir Guardia e Iniciar Turno</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL POP-UP: ALERTA CRÍTICA ENTRANTE ==================== -->
+<div class="modal-backdrop" id="criticalAlertModal" style="z-index: 120;">
+  <div class="modal modal-critical">
+    <div class="modal-header" style="border-bottom-color: rgba(239, 68, 68, 0.4);">
+      <h3 style="color:#f87171; display:flex; align-items:center; gap:0.45rem;">🚨 ALERTA CRÍTICA ENTRANTE (SLA PRIORITARIO)</h3>
+      <span class="badge badge-tp">CRITICAL</span>
+    </div>
+    <div id="critModalBody"></div>
+    <div style="display:flex; justify-content:flex-end; gap:0.55rem; flex-wrap:wrap; margin-top:0.9rem;">
+      <button type="button" class="btn" onclick="deferCriticalToQueue()">📥 Dejar en Cola</button>
+      <button type="button" class="btn btn-red" onclick="takeCriticalAndPauseCurrent()">⚡ Tomar Alerta Crítica Ahora</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: EDIT ALERT ==================== -->
+<div class="modal-backdrop" id="editAlertModal">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-header">
+      <h3>✏️ Edit Alert</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('editAlertModal')">✕</button>
+    </div>
+    <div id="editAlertSubtitle" style="font-size:0.9rem; font-weight:700; color:var(--accent); margin-bottom:0.75rem;"></div>
+    <div class="form-grid-2">
+      <div>
+        <label style="font-size:0.78rem; color:var(--text-muted);">Assignee</label>
+        <select id="editAssignee">
+          <option value="None">None</option>
+          <option value="analyst (Tú)">analyst (Tú)</option>
+          <option value="T.Ross (L1)">T.Ross (L1)</option>
+          <option value="J.Adams (L2)">J.Adams (L2)</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem; color:var(--text-muted);">Status</label>
+        <select id="editStatus">
+          <option value="Awaiting action">Awaiting action</option>
+          <option value="In Progress">In Progress</option>
+          <option value="On Hold">On Hold (Pendiente)</option>
+          <option value="Closed">Closed</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem; color:var(--text-muted);">Severity</label>
+        <select id="editSeverity">
+          <option value="Low">Low</option>
+          <option value="Medium">Medium</option>
+          <option value="High">High</option>
+          <option value="Critical">Critical</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem; color:var(--text-muted);">Verdict</label>
+        <select id="editVerdict">
+          <option value="None">None</option>
+          <option value="True Positive">True Positive</option>
+          <option value="False Positive">False Positive</option>
+        </select>
+      </div>
+    </div>
+    <div>
+      <label style="font-size:0.78rem; color:var(--text-muted);">Analyst Comment</label>
+      <textarea id="editComment" rows="4" placeholder="Documenta evidencias, paquetes/logs revisados y justificación..."></textarea>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.9rem;">
+      <button type="button" class="btn" onclick="closeModal('editAlertModal')">Cancelar</button>
+      <button type="button" class="btn btn-green" onclick="saveEditAlert()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: CHULETA TÁCTICA AMPLIADA ==================== -->
+<div class="modal-backdrop" id="cheatsheetModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>📘 Chuleta Táctica Ampliada — SOC, SIEM, EDR, Wireshark &amp; Splunk</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('cheatsheetModal')">✕</button>
+    </div>
+    <input type="text" id="cheatSearchInput" placeholder="Buscar comando, Event ID (4688, 4625), snort, tshark, splunk, BGP..." oninput="renderCheatsheet()" style="margin-bottom:0.75rem;" />
+    <div class="cheatsheet-cats" id="cheatCatButtons"></div>
+    <div id="cheatsheetContent"></div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: RELEVO & ENTREGA DE TURNO ==================== -->
+<div class="modal-backdrop" id="handoverModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>📋 Relevo &amp; Entrega de Turno SOC</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('handoverModal')">✕</button>
+    </div>
+    <div id="handoverStatsSummary" style="background:var(--bg-input); border:1px solid var(--border); border-radius:8px; padding:0.8rem; margin-bottom:0.8rem; font-size:0.83rem;"></div>
+    <label style="font-size:0.8rem; color:var(--text-muted);">Notas de Entrega / Bitácora para el Analista Entrante:</label>
+    <textarea id="handoverNotesInput" rows="4" placeholder="Ej: Queda en On Hold ALT-1001 por atención de alerta crítica; bloqueada IP C2 en firewall..."></textarea>
+    <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.5rem; margin-top:0.85rem;">
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-amber" onclick="pauseAndSaveHandover()">⏸️ Entregar Turno y Pausar (Conserva Todo)</button>
+        <button type="button" class="btn btn-green" onclick="resumeShiftFromModal()">▶️ Continuar en Guardia</button>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+        <button type="button" class="btn" onclick="copyMarkdownToClipboard()">📋 Copiar Acta</button>
+        <button type="button" class="btn" onclick="exportMarkdownReport()">📄 Descargar MD</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: RESPALDO & CONTINUIDAD ==================== -->
+<div class="modal-backdrop" id="backupModal">
+  <div class="modal" style="max-width:680px;">
+    <div class="modal-header">
+      <h3>💾 Respaldo Completo &amp; Continuidad de Progreso</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('backupModal')">✕</button>
+    </div>
+    <div id="backupStatusBox" style="background:var(--bg-input); border:1px solid var(--border); border-radius:8px; padding:0.8rem; font-size:0.82rem; margin-bottom:0.85rem;"></div>
+    <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
+      <button type="button" class="btn btn-green" onclick="exportJsonBackup()">⬇️ Descargar Respaldo Completo (.JSON)</button>
+      <button type="button" class="btn btn-primary" onclick="exportMarkdownReport()">📄 Exportar Bitácora Legible (.MD)</button>
+      <button type="button" class="btn" onclick="copyMarkdownToClipboard()">📋 Copiar MD</button>
+      <label class="btn" style="cursor:pointer;">
+        ⬆️ Importar Respaldo (.JSON)
+        <input type="file" accept=".json" style="display:none;" onchange="importJsonBackup(event)" />
+      </label>
+    </div>
+    <div style="border-top:1px solid var(--border); padding-top:0.75rem; margin-top:0.5rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+      <span style="font-size:0.78rem; color:var(--text-muted);">Usa este botón solo si deseas borrar todo el avance:</span>
+      <button type="button" class="btn btn-red btn-sm" onclick="hardResetProgress()">🗑️ Reiniciar Todo (Desde Cero)</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: RADAR DE HABILIDADES & MÉTRICAS SOC ==================== -->
+<div class="modal-backdrop" id="metricsRadarModal" style="z-index:119;">
+  <div class="modal" style="max-width:780px; border-color:#38bdf8;">
+    <div class="modal-header">
+      <h3 style="color:#38bdf8;">📊 Radar de Habilidades &amp; Métricas Operativas SOC</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('metricsRadarModal')">✕</button>
+    </div>
+    <div id="metricsRadarBody"></div>
+    <div style="display:flex; justify-content:flex-end; margin-top:0.85rem;">
+      <button type="button" class="btn btn-primary" onclick="closeModal('metricsRadarModal')">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: ESCALAMIENTO ESTRUCTURADO A SOC L2 ==================== -->
+<div class="modal-backdrop" id="escalateL2Modal" style="z-index:122;">
+  <div class="modal" style="max-width:600px; border-color:#ef4444;">
+    <div class="modal-header">
+      <h3 style="color:#f87171;">🚨 Paquete de Escalamiento a SOC L2 / CSIRT (SOAR 4)</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('escalateL2Modal')">✕</button>
+    </div>
+    <div id="escalateL2Subtitle" style="font-size:0.86rem; font-weight:700; color:#7dd3fc; margin-bottom:0.65rem;"></div>
+    <p style="font-size:0.79rem; color:var(--text-muted); margin-bottom:0.7rem;">
+      Para evitar que Nivel 2 devuelva el ticket por falta de contexto, completa los 4 campos mínimos de triaje antes de escalar:
+    </p>
+    <div class="form-grid-2">
+      <div>
+        <label style="font-size:0.76rem; color:var(--text-muted);">1. Activo / Host Afectado</label>
+        <input type="text" id="l2HostInput" placeholder="Ej: PC-VENTAS02" />
+      </div>
+      <div>
+        <label style="font-size:0.76rem; color:var(--text-muted);">2. IOC Principal (IP / Dominio / Hash)</label>
+        <input type="text" id="l2IocInput" placeholder="Ej: 91.240.118.22" />
+      </div>
+    </div>
+    <div style="margin-bottom:0.65rem;">
+      <label style="font-size:0.76rem; color:var(--text-muted);">3. Vector Inicial / Técnica Observada</label>
+      <select id="l2VectorSelect">
+        <option value="">-- Selecciona el vector identificado --</option>
+        <option value="Phishing / Enlace o Adjunto Malicioso">Phishing / Enlace o Adjunto Malicioso</option>
+        <option value="Ejecución de Script / PowerShell Ofuscado">Ejecución de Script / PowerShell Ofuscado</option>
+        <option value="Fuerza Bruta / Abuso de Credenciales o OAuth">Fuerza Bruta / Abuso de Credenciales o OAuth</option>
+        <option value="Tráfico C2 / Túnel DNS / Movimiento Lateral">Tráfico C2 / Túnel DNS / Movimiento Lateral</option>
+        <option value="Malware / Acceso a LSASS / Ransomware">Malware / Acceso a LSASS / Ransomware</option>
+      </select>
+    </div>
+    <div style="margin-bottom:0.75rem;">
+      <label style="font-size:0.76rem; color:var(--text-muted);">4. Resumen Técnico &amp; Contención Previa Aplicada</label>
+      <textarea id="l2SummaryInput" rows="3" placeholder="Ej: Confirmado proceso hijo malicioso en Temp y conexión saliente. Host marcado para aislamiento y bloqueo de IOC..."></textarea>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:0.5rem;">
+      <button type="button" class="btn" onclick="closeModal('escalateL2Modal')">Cancelar</button>
+      <button type="button" class="btn btn-red" onclick="submitL2Escalation()">📡 Enviar Escalamiento a L2</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MODAL: SIMULADOR DE ENTREVISTA TÉCNICA SOC L1 ==================== -->
+<div class="modal-backdrop" id="interviewModal" style="z-index:121;">
+  <div class="modal" style="max-width:760px; border-color:#10b981;">
+    <div class="modal-header">
+      <h3 style="color:#6ee7b7;">🎤 Simulador de Entrevista Técnica — Analista SOC L1/L2</h3>
+      <button type="button" class="btn btn-sm" onclick="closeModal('interviewModal')">✕</button>
+    </div>
+    <div id="interviewBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toastBox"></div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

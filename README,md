@@ -1,0 +1,11 @@
+# 🛡️ CyberArena — Purple Team & SOC Operational Simulator
+
+Plataforma interactiva de entrenamiento integral en Ciberseguridad (**Blue Team + Red Team + Purple Team**), diseñada desde cero para simular guardias reales de SOC L1/L2, auditorías de Pentesting ético y aprendizaje guiado por etapas.
+
+## 🚀 Características Principales
+* **🛡️ Consola SIEM & Carrera SOC (MSSP):** Triaje en vivo con SLA, Splunk SPL, visor Wireshark de 3 paneles (Hex/ASCII), reglas de correlación, Auto-SOAR y sistema de nómina/certificaciones.
+* **🎯 Pentesting Ético & Red Team:** Contratos de auditoría progresivos (Niveles 1 al 10) con metodología PTES, OWASP Top 10, CVSS v3.1 y exportación de reportes.
+* **🟣 Purple Team Arena (30 Escenarios Duales):** Terminales interactivas sincronizadas (Ataque Red Team + Telemetría Blue Team) con visor **X-Ray Dual** en tiempo real.
+* **🎓 Modo Academia (10 Pilares) & Juegos THM:** Lecciones teóricas dinámicas, estudio intercalado y salas prácticas con máquina de laboratorio desplegable.
+* **🗺️ Hoja de Ruta & Calendario de 56 Días:** Plan de estudio paso a paso con bloqueo por etapas, temporizadores de enfoque y Cuaderno de Evidencia estructurado.
+* **🧰 Arsenal OSINT & Threat Intel:** 20 plataformas reales integradas (AbuseIPDB, GreyNoise, URLScan, ANY.RUN, CISA KEV, AlienVault OTX).
