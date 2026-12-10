@@ -20247,3 +20247,121 @@ window.PURPLE_ARENA_12_SCENARIOS = [
   setInterval(convertQuickCmdButtonsToNonClickableGuides, 500);
   setTimeout(convertQuickCmdButtonsToNonClickableGuides, 200);
 })();
+/* ============================================================================
+   HERRAMIENTAS TRANSVERSALES SIEMPRE LIBRES + BOMBILLO INTELIGENTE ARSENAL OSINT
+   ============================================================================ */
+(function enableStudyToolsAndSmartOsintBulb() {
+  // 1. Mantener siempre habilitadas las herramientas de estudio, respaldo y consulta
+  const prevNavLock = window.applyRoadmapStrictNavigationLock;
+  window.applyRoadmapStrictNavigationLock = function () {
+    if (typeof prevNavLock === 'function') prevNavLock.apply(this, arguments);
+
+    const alwaysAllowedKeywords = [
+      'arsenal osint',
+      'guía de estudio',
+      'portafolio',
+      'backup',
+      'restaurar',
+      'respaldo',
+      'exportar md',
+      'copiar md',
+      'radar',
+      'logros',
+      'ctrl+k',
+      'x-ray',
+      'chuleta táctica',
+      'taller de informes',
+      'relevo',
+      'casos'
+    ];
+
+    document.querySelectorAll('header .top-controls button').forEach(btn => {
+      const txt = (btn.textContent || '').toLowerCase();
+      if (alwaysAllowedKeywords.some(kw => txt.includes(kw))) {
+        btn.disabled = false;
+        btn.style.opacity = '1';
+        btn.style.cursor = 'pointer';
+      }
+    });
+
+    // Asegurar que "Copiar Logs" nunca se confunda con pasos numerados
+    document.querySelectorAll('button').forEach(b => {
+      if ((b.textContent || '').includes('Copiar Logs')) {
+        b.textContent = '📋 Copiar Logs';
+        b.className = 'btn btn-sm';
+        b.disabled = false;
+        b.style.opacity = '0.85';
+      }
+    });
+  };
+
+  // 2. Bombillo Inteligente: detecta el tipo de IOC activo y sugiere qué plataforma OSINT usar
+  function detectSmartOsintRecommendation() {
+    const contextText = [
+      document.getElementById('wsAlertTitle')?.textContent || '',
+      document.getElementById('wsSummary')?.textContent || '',
+      document.getElementById('labConsoleOutput')?.textContent || '',
+      document.getElementById('siemConsoleOutput')?.textContent || '',
+      document.getElementById('ptConsoleOutput')?.textContent || '',
+      document.getElementById('mwConsoleOutput')?.textContent || ''
+    ].join(' ').toLowerCase();
+
+    if (contextText.includes('cve-')) {
+      return {
+        tools: 'CISA KEV, NVD (NIST) y Exploit-DB',
+        action: 'verifica si este CVE tiene explotación activa confirmada y consulta su puntuación CVSS.'
+      };
+    }
+    if (contextText.includes('.exe') || contextText.includes('.dll') || contextText.includes('sha256') || contextText.includes('mutex') || contextText.includes('malware')) {
+      return {
+        tools: 'MalwareBazaar, ANY.RUN y Hybrid Analysis',
+        action: 'busca el hash SHA-256 o revisa el comportamiento dinámico de la muestra en sandbox.'
+      };
+    }
+    if (contextText.includes('http://') || contextText.includes('https://') || contextText.includes('phishing') || contextText.includes('url')) {
+      return {
+        tools: 'URLScan.io, PhishTank y URLhaus',
+        action: 'detona el enlace de forma aislada para revisar redirecciones, certificados y reputación.'
+      };
+    }
+    return {
+      tools: 'AbuseIPDB, GreyNoise, VirusTotal y AlienVault OTX',
+      action: 'valida si la IP o dominio externo tiene reportes de abuso o si es ruido de escáneres.'
+    };
+  }
+
+  function injectOsintSmartBulbBanner() {
+    const osintBtn = document.getElementById('topOsintArsenalBtn');
+    const rec = detectSmartOsintRecommendation();
+
+    // Encender bombillo en el botón superior de Arsenal OSINT
+    if (osintBtn) {
+      osintBtn.innerHTML = '🧰 Arsenal OSINT 💡';
+      osintBtn.title = `💡 Sugerencia: Abre Arsenal OSINT y consulta ${rec.tools}`;
+    }
+
+    // Inyectar tarjeta de sugerencia con bombillo dentro de los paneles X-Ray visibles
+    document.querySelectorAll('.xray-console-card, .xray-box').forEach(card => {
+      if (card.offsetParent === null) return;
+      let bulbBanner = card.querySelector('.osint-smart-bulb-tip');
+      if (!bulbBanner) {
+        bulbBanner = document.createElement('div');
+        bulbBanner.className = 'osint-smart-bulb-tip';
+        bulbBanner.style.cssText = 'margin-top:0.55rem; background:rgba(250,204,21,0.1); border:1px solid rgba(250,204,21,0.4); border-left:3px solid #facc15; border-radius:6px; padding:0.45rem 0.6rem; font-size:0.76rem; color:#fef08a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem;';
+        card.appendChild(bulbBanner);
+      }
+      bulbBanner.innerHTML = [
+        `<span>💡 <strong>Sugerencia Arsenal OSINT:</strong> Abre <strong>🧰 Arsenal OSINT</strong> y usa <strong>${rec.tools}</strong> (${rec.action})</span>`,
+        '\x3cbutton type="button" class="btn btn-sm" style="border-color:#facc15; color:#fde047; padding:0.15rem 0.5rem;" onclick="openOsintArsenalModal()">🧰 Consultar Ahora\x3c/button>'
+      ].join('');
+    });
+  }
+
+  setInterval(() => {
+    window.applyRoadmapStrictNavigationLock();
+    injectOsintSmartBulbBanner();
+  }, 900);
+
+  window.applyRoadmapStrictNavigationLock();
+  injectOsintSmartBulbBanner();
+})();
