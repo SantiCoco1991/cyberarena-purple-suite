@@ -22472,3 +22472,1279 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     ].join('\n');
   };
 })();
+/* ============================================================================
+   ACTUALIZACIÓN MAESTRA INTEGRAL — PARTE 1 (PUNTOS 1, 4, 8, 9, 10, 11 Y 12)
+   ============================================================================ */
+(function applyMasterUpdatePart1() {
+  // --------------------------------------------------------------------------
+  // PUNTOS 1, 4, 8 Y 9: DETECCIÓN REAL DE MÓDULO ACTIVO + 1 SOLA SUGERENCIA OSINT
+  // --------------------------------------------------------------------------
+  function isElementTrulyVisible(el) {
+    return !!(el && el.offsetParent !== null && getComputedStyle(el).display !== 'none');
+  }
+
+  window.getActiveScenarioIocData = function () {
+    // 1. Si está abierto el modal de Purple Team Arena
+    if (document.getElementById('purpleArenaModal')?.classList.contains('open')) {
+      const ipTxt = document.getElementById('purpleArenaModal').textContent.match(/IP Objetivo:\s*([0-9.]+)/);
+      const ip = ipTxt ? ipTxt[1] : '10.10.50.10';
+      return { ioc: ip, ip, domain: ip, url: '', isMalicious: true, type: 'ip', source: 'Purple Team Arena' };
+    }
+
+    // 2. Si está visible Juegos & Misiones (Estilo THM)
+    if (isElementTrulyVisible(document.getElementById('viewThmGames'))) {
+      const g = (typeof getAllThmGamesPool === 'function' ? getAllThmGamesPool() : []).find(x => x.id === state.activeThmGameId);
+      if (g) {
+        const isUrl = (g.steps && JSON.stringify(g.steps).includes('http://'));
+        return {
+          ioc: g.ip,
+          ip: g.ip,
+          domain: g.ip,
+          url: isUrl ? `http://${g.ip}` : '',
+          isMalicious: true,
+          type: 'ip',
+          source: `Juego THM · ${g.title}`
+        };
+      }
+      return { ioc: '10.130.12.45', ip: '10.130.12.45', domain: 'thm-lab.local', url: '', isMalicious: false, type: 'ip', source: 'Catálogo Juegos THM' };
+    }
+
+    // 3. Si está visible Proyectos (Portafolio)
+    if (isElementTrulyVisible(document.getElementById('viewProjects'))) {
+      const p = (typeof getAllProjectsPool === 'function' ? getAllProjectsPool() : []).find(x => x.id === state.activeProjectId);
+      const ipMatch = p ? JSON.stringify(p.steps).match(/\b\d{1,3}(\.\d{1,3}){3}\b/) : null;
+      const ip = ipMatch ? ipMatch[0] : '192.168.1.15';
+      return { ioc: ip, ip, domain: ip, url: '', isMalicious: true, type: 'ip', source: p ? `Proyecto · ${p.id}` : 'Proyectos Prácticos' };
+    }
+
+    // 4. Si está visible Pentesting Ético
+    if (isElementTrulyVisible(document.getElementById('viewPentest'))) {
+      const off = (state.pentestOffers || []).find(o => o.id === state.activePentestId);
+      if (off) {
+        return { ioc: off.targetIp, ip: off.targetIp, domain: off.domain, url: `http://${off.domain}`, isMalicious: true, type: 'ip', source: `Pentest · ${off.client}` };
+      }
+    }
+
+    // 5. Si está visible Laboratorio de Malware
+    if (isElementTrulyVisible(document.getElementById('viewMalware')) && typeof MALWARE_CASES !== 'undefined') {
+      const mw = MALWARE_CASES.find(c => c.id === state.activeMalwareId);
+      if (mw) {
+        return { ioc: mw.sha256, ip: '185.220.101.44', domain: mw.stringsSample[0] || 'c2.example', url: '', isMalicious: true, type: 'hash', source: `Malware Lab · ${mw.sampleName}` };
+      }
+    }
+
+    // 6. Si está visible Módulos Especializados (7 Labs)
+    if (isElementTrulyVisible(document.getElementById('viewSpecialized')) && typeof SPEC_MODULES_DATA !== 'undefined') {
+      const modKey = state.activeSpecModule || 'honeypot';
+      const mod = SPEC_MODULES_DATA[modKey];
+      const idx = state.specActiveEx?.[modKey] || 0;
+      const ex = mod?.exercises?.[idx];
+      const ip = ex?.siemAlert?.srcIp || ex?.siemAlert?.dstIp || '185.220.101.44';
+      const isMal = ex?.siemAlert ? ex.siemAlert.expectedVerdict === 'True Positive' : true;
+      return { ioc: ip, ip, domain: ip, url: '', isMalicious: isMal, type: 'ip', source: `${mod?.badge || 'Lab'} · ${ex?.id || ''}` };
+    }
+
+    // 7. Si está visible Modo Academia
+    if (isElementTrulyVisible(document.getElementById('viewAcademy')) && typeof getAcademyTaskContext === 'function') {
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : { id: 'SOC1-01', title: '' };
+      const tNum = state.activeLabTaskNum || 1;
+      const ctx = getAcademyTaskContext(room.id, tNum);
+      const isBenign = (tNum % 3 === 0);
+      const tLow = (room.title || '').toLowerCase();
+      let type = 'ip';
+      let primaryIoc = ctx.ip;
+
+      if (tLow.includes('url') || tLow.includes('sandbox')) { type = 'url'; primaryIoc = ctx.url; }
+      else if (tLow.includes('phishing') || tLow.includes('smtp')) { type = 'domain'; primaryIoc = ctx.domain; }
+      else if (tLow.includes('memoria') || tLow.includes('malware')) { type = 'hash'; primaryIoc = `${ctx.seed.toString(16)}a8f9c2e19940b1d28819a2f0c3d4e5f6`; }
+      return { ioc: primaryIoc, ip: ctx.ip, domain: ctx.domain, url: ctx.url, isMalicious: !isBenign, type, source: `Academia · ${room.id} (Tarea ${tNum})` };
+    }
+
+    // 8. Consola SIEM o Carrera SOC (solo si hay una alerta tomada en mesa)
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    if (al) {
+      const isMal = al.expectedVerdict === 'True Positive';
+      let type = 'ip';
+      let primaryIoc = al.dstIp || al.srcIp;
+      if (al.url) { type = 'url'; primaryIoc = al.url; }
+      else if ((al.name || '').toLowerCase().includes('cve-')) { type = 'cve'; primaryIoc = (al.name.match(/CVE-\d{4}-\d+/i) || [al.dstIp])[0]; }
+      else if (al.sha256 && (al.category === 'MALWARE_LAB' || al.category === 'REVERSE_ENG')) { type = 'hash'; primaryIoc = al.sha256; }
+      return { ioc: primaryIoc, ip: al.dstIp || al.srcIp, domain: al.domain, url: al.url, isMalicious: isMal, type, source: `${al.id} (${al.host})` };
+    }
+
+    return { ioc: '10.20.14.38', ip: '10.20.14.38', domain: 'corp.local', url: '', isMalicious: false, type: 'ip', source: 'Cola en espera' };
+  };
+
+  // Dejar UNA ÚNICA sugerencia OSINT (arriba a la derecha) y eliminar duplicados en pantalla
+  function renderSingleCleanTopOsintBanner() {
+    // Borrar cualquier banner OSINT duplicado en toda la página
+    const allBanners = Array.from(document.querySelectorAll('.osint-top-bulb-banner, .osint-smart-bulb-tip'));
+    if (allBanners.length > 1) {
+      allBanners.slice(1).forEach(b => b.remove());
+    }
+
+    const data = window.getActiveScenarioIocData();
+    const recMap = {
+      ip: { tools: 'AbuseIPDB, GreyNoise o VirusTotal', reason: `para comprobar si la IP ${data.ioc} tiene reportes de abuso o si es tráfico interno/benigno.` },
+      domain: { tools: 'Cisco Talos, VirusTotal o AlienVault OTX', reason: `para auditar la reputación y antigüedad del dominio ${data.ioc}.` },
+      url: { tools: 'URLScan.io, PhishTank o URLhaus', reason: `para detonar el enlace ${data.ioc} en un navegador aislado.` },
+      hash: { tools: 'MalwareBazaar, ANY.RUN o VirusTotal', reason: `para cotejar el hash SHA-256 contra familias de malware.` },
+      cve: { tools: 'CISA KEV y NVD (NIST)', reason: `para confirmar explotación activa y severidad CVSS de ${data.ioc}.` }
+    };
+    const rec = recMap[data.type] || recMap.ip;
+
+    // Buscar únicamente el PRIMER contenedor X-Ray visible en la vista activa
+    const visibleXrays = Array.from(document.querySelectorAll('.xray-console-card, .xray-box')).filter(isElementTrulyVisible);
+    if (!visibleXrays.length) return;
+
+    // En SIEM/Carrera elegir el de la columna derecha (#wsXrayBox), en otras vistas el primero visible
+    const targetCard = visibleXrays.find(el => el.id === 'wsXrayBox') || visibleXrays[0];
+    const parent = targetCard.parentElement;
+    if (!parent) return;
+
+    // Eliminar cualquier otro banner OSINT fuera de ese padre
+    document.querySelectorAll('.osint-top-bulb-banner').forEach(b => {
+      if (b.parentElement !== parent) b.remove();
+    });
+
+    let topBulb = parent.querySelector('.osint-top-bulb-banner');
+    if (!topBulb) {
+      topBulb = document.createElement('div');
+      topBulb.className = 'osint-top-bulb-banner';
+      topBulb.style.cssText = 'margin-bottom:0.55rem; background:linear-gradient(90deg, rgba(250,204,21,0.15), rgba(56,189,248,0.1)); border:1px solid #facc15; border-left:4px solid #facc15; border-radius:8px; padding:0.55rem 0.7rem; font-size:0.77rem; color:#fef08a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.45rem;';
+      parent.insertBefore(topBulb, targetCard);
+    }
+
+    topBulb.innerHTML = [
+      `<div style="flex:1; min-width:220px;">💡 <strong>Sugerencia OSINT (${data.source}):</strong> Abre <strong>🧰 Arsenal OSINT</strong> y valida en <strong>${rec.tools}</strong> ${rec.reason}<br><span style="color:#7dd3fc; font-size:0.73rem;">Indicador activo: <code>${data.ioc}</code></span></div>`,
+      '\x3cbutton type="button" class="btn btn-sm" style="border-color:#facc15; background:#422006; color:#fde047; font-weight:700;" onclick="openOsintArsenalModal()">🧰 Validar IOC\x3c/button>'
+    ].join('');
+  }
+
+  // Ampliar la explicación y ejemplo real en cada herramienta del Arsenal OSINT (Punto 1)
+  const prevRunOsint = window._runDidacticOsintQuery;
+  window._runDidacticOsintQuery = function (catIdx, toolIdx) {
+    if (typeof prevRunOsint === 'function') prevRunOsint.apply(this, arguments);
+    const outBox = document.getElementById('osintSimOutputBox');
+    const modal = document.getElementById('osintArsenalModal');
+    if (!outBox || !modal) return;
+
+    const cats = Array.from(modal.querySelectorAll('.spec-card-box'));
+    const toolCards = cats[catIdx] ? Array.from(cats[catIdx].querySelectorAll('div[style*="border-radius:6px"]')) : [];
+    const targetCard = toolCards[toolIdx];
+    const exText = targetCard ? (targetCard.querySelector('div[style*="color:#fde68a"]')?.textContent || '') : '';
+    if (exText && !outBox.innerHTML.includes(exText)) {
+      outBox.innerHTML += `\n\x3cdiv style="color:#a5f3fc; margin-top:0.2rem; font-size:0.73rem;">🎯 \x3cstrong>Caso de uso práctico:\x3c/strong> ${exText}\x3c/div>`;
+    }
+  };
+
+  setInterval(renderSingleCleanTopOsintBanner, 850);
+
+  // PUNTO 10: GENERADOR INFINITO EN PURPLE TEAM ARENA
+  window.generateInfinitePurpleScenario = function () {
+    if (!Array.isArray(window.PURPLE_30_SCENARIOS)) return;
+    const num = window.PURPLE_30_SCENARIOS.length + 1;
+    const ip = `10.99.${Math.floor(10 + Math.random() * 200)}.${Math.floor(10 + Math.random() * 200)}`;
+    const archetypes = [
+      {
+        cat: 'Active Directory', title: `DCSync Replicación krbtgt #${num}`, mitre: 'T1003.006', xp: 230,
+        steps: [
+          { tool: 'nmap', cmd: `nmap -p 88,389,445 ${ip}`, why: 'Identificar Controlador de Dominio activo.', out: `88/tcp open kerberos | 389/tcp open ldap (${ip})`, xrayRed: 'Mapea servicios de dominio.', xrayBlue: 'Escaneo LDAP/Kerberos detectado.' },
+          { tool: 'mimikatz', cmd: `mimikatz "lsadump::dcsync /domain:corp.local /user:krbtgt"`, why: 'Solicitar replicación del hash maestro krbtgt.', out: `[DC] Hash NTLM krbtgt extraído: 8846f7eaee8fb117...`, xrayRed: 'Simula ser un DC para pedir credenciales.', xrayBlue: 'Event ID 4662 con DS-Replication-Get-Changes-All desde host no-DC.' }
+        ],
+        blueCmds: [
+          { cmd: 'wevtutil qe Security /q:"*[System[EventID=4662]]"', out: `EventID=4662 | DS-Replication-Get-Changes-All | SrcIP=${ip}` }
+        ],
+        question: '¿Qué evento en Active Directory confirma un ataque DCSync?',
+        opts: ['Event ID 4662 con GUID DS-Replication-Get-Changes-All desde una cuenta que no es Controlador de Dominio', 'Event ID 4624 con Logon Type 2 local', 'Event ID 1102'],
+        ans: 0
+      },
+      {
+        cat: 'Web App', title: `Bypass JWT alg:none & Escalación API #${num}`, mitre: 'T1078', xp: 200,
+        steps: [
+          { tool: 'curl', cmd: `curl -I http://${ip}/api/profile`, why: 'Inspeccionar cabecera Authorization Bearer JWT.', out: `Authorization: Bearer eyJhbGciOiJIUzI1NiJ9...`, xrayRed: 'Analiza estructura del token JWT.', xrayBlue: 'Petición API registrada en gateway.' },
+          { tool: 'jwt_tool', cmd: `jwt_tool token.jwt -X a -I -pc role -pv admin`, why: 'Forjar token JWT cambiando algoritmo a none y rol a admin.', out: `[200 OK] {"role":"admin","status":"privileged_access"}`, xrayRed: 'Explota falta de validación de firma criptográfica.', xrayBlue: 'Token sin firma aceptado en endpoint administrativo.' }
+        ],
+        blueCmds: [
+          { cmd: `grep "alg" /var/log/api-gateway/auth.log`, out: `[CRITICAL] JWT alg=none accepted from ${ip}` }
+        ],
+        question: '¿Cómo se corrige una vulnerabilidad JWT alg:none en producción?',
+        opts: ['Exigir verificación estricta de firma asimétrica (RS256) y rechazar tokens con alg:none en el middleware', 'Aumentar el tiempo de expiración del token', 'Ocultar la cabecera en CSS'],
+        ans: 0
+      }
+    ];
+
+    const pick = archetypes[num % archetypes.length];
+    const newSc = Object.assign({ id: `PT-${num}`, targetIp: ip }, pick);
+    window.PURPLE_30_SCENARIOS.push(newSc);
+    showToast(`♾️ Nuevo escenario Purple Team creado: ${newSc.id} (${newSc.title})`);
+    if (typeof window.openPurpleTeamArenaModal === 'function') {
+      window.openPurpleTeamArenaModal(window.PURPLE_30_SCENARIOS.length - 1);
+    }
+  };
+
+  const prevPurpleModalInf = window.openPurpleTeamArenaModal;
+  if (typeof prevPurpleModalInf === 'function') {
+    window.openPurpleTeamArenaModal = function () {
+      prevPurpleModalInf.apply(this, arguments);
+      const modal = document.querySelector('#purpleArenaModal .modal-header');
+      if (modal && !document.getElementById('btnPurpleInfiniteGen')) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'btnPurpleInfiniteGen';
+        b.className = 'btn btn-sm btn-green';
+        b.style.marginLeft = 'auto';
+        b.style.marginRight = '0.5rem';
+        b.textContent = '♾️ + Nuevo Escenario Infinito';
+        b.onclick = generateInfinitePurpleScenario;
+        modal.insertBefore(b, modal.lastElementChild);
+      }
+    };
+  }
+
+  // PUNTO 11: VARIEDAD REAL EN "📩 SIMULAR NUEVA OFERTA AHORA" (PENTESTING)
+  const VARIED_PENTEST_TEMPLATES = [
+    {
+      minLevel: 1, client: 'Inmobiliaria Horizonte S.A.', sector: 'Bienes Raíces', pathTag: 'Nivel 1 · Exposición .git & Config', difficulty: 'Nivel 1 · Sencillo', rewardXp: 320,
+      cvssScore: '7.5 (High)', cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N', cwe: 'CWE-527: Exposure of Version-Control Repository',
+      scope: 'Caja Negra · IP: 10.10.31.18 | Web: http://horizonte-inmo.example',
+      objective: 'Evaluar si el repositorio Git (.git/config) quedó expuesto públicamente en el servidor web permitiendo descargar el código fuente y credenciales.',
+      targetIp: '10.10.31.18', domain: 'horizonte-inmo.example', vulnType: 'Directorio .git/config expuesto públicamente', flag: 'FLAG{PT1_HORIZONTE_GIT_EXPOSED}',
+      remediation: 'Bloquear acceso a carpetas ocultas (^/\\.) en Nginx/Apache y rotar credenciales expuestas en el historial Git.',
+      steps: [
+        { cmd: 'nmap -sV -F 10.10.31.18', desc: 'Paso 1 · Escaneo rápido de puertos' },
+        { cmd: 'gobuster dir -u http://10.10.31.18 -w common.txt', desc: 'Paso 2 · Fuzzing de rutas ocultas' },
+        { cmd: 'curl -s http://10.10.31', desc: 'Paso 3 · Verificar exposición de repositorio .git' },
+        { cmd: 'curl -s http://10.10.31', desc: 'Paso 4 · Extraer evidencia del despliegue' }
+      ],
+      outputs: {
+        'nmap': '80/tcp open http nginx/1.20.2',
+        'gobuster': '/.git/config (Status: 200) [Size: 312]',
+        '.git/config': '[core] repositoryformatversion = 0\n[remote "origin"] url = horizonte.local',
+        '.git/HEAD': 'ref: refs/heads/main | Evidencia Auditoría: FLAG{PT1_HORIZONTE_GIT_EXPOSED}'
+      }
+    },
+    {
+      minLevel: 1, client: 'Clínica Dental Sonrisa', sector: 'Salud Privada', pathTag: 'Nivel 1 · Panel Tomcat / Default Creds', difficulty: 'Nivel 1 · Sencillo', rewardXp: 340,
+      cvssScore: '8.8 (High)', cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H', cwe: 'CWE-798: Use of Hard-coded Credentials',
+      scope: 'Caja Negra · IP: 10.10.64.22 | Puerto 8080 (Apache Tomcat)',
+      objective: 'Auditar los puertos alternativos del servidor de citas para detectar consolas administrativas con credenciales por defecto.',
+      targetIp: '10.10.64.22', domain: 'citas.dental-sonrisa.example', vulnType: 'Apache Tomcat Manager con credenciales por defecto (tomcat:s3cret)', flag: 'FLAG{PT1_TOMCAT_DEFAULT_CREDS}',
+      remediation: 'Cambiar credenciales en tomcat-users.xml y restringir /manager/html solo a la red interna VPN.',
+      steps: [
+        { cmd: 'nmap -sV -p 80,8080 10.10.64.22', desc: 'Paso 1 · Detectar servicios en puertos 80 y 8080' },
+        { cmd: 'whatweb http://10.10.64', desc: 'Paso 2 · Identificar versión de Apache Tomcat' },
+        { cmd: 'curl -u tomcat:s3cret http://10.10.64', desc: 'Paso 3 · Validar acceso al Manager con credenciales por defecto' },
+        { cmd: 'curl -s -u tomcat:s3cret http://10.10.64', desc: 'Paso 4 · Extraer evidencia de acceso administrativo' }
+      ],
+      outputs: {
+        'nmap': '80/tcp open http nginx | 8080/tcp open http Apache Tomcat/9.0.65',
+        'whatweb': 'Apache Tomcat/9.0.65 Manager Application',
+        'manager/html': '[HTTP 200 OK] Tomcat Web Application Manager - Authenticated as tomcat',
+        'status': 'Server Status OK | Auditoría Validada: FLAG{PT1_TOMCAT_DEFAULT_CREDS}'
+      }
+    }
+  ];
+
+  const prevSpawnPtVar = window.spawnNewPentestOffer;
+  window.spawnNewPentestOffer = function (silentReturn) {
+    const useAlt = Math.random() < 0.7;
+    if (!useAlt && typeof prevSpawnPtVar === 'function') {
+      return prevSpawnPtVar.apply(this, arguments);
+    }
+    const tpl = VARIED_PENTEST_TEMPLATES[Math.floor(Math.random() * VARIED_PENTEST_TEMPLATES.length)];
+    const newId = `LVL${tpl.minLevel}-${Math.floor(300 + Math.random() * 699)}`;
+    const oct = Math.floor(20 + Math.random() * 210);
+    const dynamicIp = `10.10.${oct}.${Math.floor(10 + Math.random() * 230)}`;
+    const copy = JSON.parse(JSON.stringify(tpl));
+    copy.id = newId;
+    copy.status = 'Available';
+    copy.postedAt = '¡Nueva Oferta!';
+    copy.scope = copy.scope.replace(new RegExp(copy.targetIp.replace(/\./g, '\\.'), 'g'), dynamicIp);
+    copy.steps.forEach(s => { s.cmd = s.cmd.replace(new RegExp(copy.targetIp.replace(/\./g, '\\.'), 'g'), dynamicIp); });
+    copy.targetIp = dynamicIp;
+
+    state.pentestOffers.unshift(copy);
+    saveState(`Nueva oferta variada ${copy.id}`);
+    if (document.getElementById('viewPentest')?.style.display !== 'none' && typeof renderPentestHub === 'function') {
+      renderPentestHub();
+    }
+    if (!silentReturn && typeof showPentestOfferPopup === 'function') showPentestOfferPopup(copy);
+    return copy;
+  };
+
+  // PUNTO 12: DIFICULTADES MEZCLADAS ALEATORIAMENTE EN JUEGOS & MISIONES (THM)
+  const prevGetThmPool = window.getAllThmGamesPool;
+  window.getAllThmGamesPool = function () {
+    const list = typeof prevGetThmPool === 'function' ? prevGetThmPool() : new Array();
+    const diffs = new Array('🟢 Fácil', '🟡 Medio', '🔴 Difícil');
+    return list.map((g, i) => {
+      if (!g._mixedDiffAssigned) {
+        g._mixedDiffAssigned = true;
+        const cleanDiff = (g.diff || '').toLowerCase();
+        if (cleanDiff.includes('dif')) g.diff = '🔴 Difícil';
+        else if (cleanDiff.includes('med')) g.diff = '🟡 Medio';
+        else g.diff = diffs[(i * 7 + g.id.length) % 3];
+      }
+      return g;
+    });
+  };
+})();
+/* ============================================================================
+   ACTUALIZACIÓN MAESTRA INTEGRAL — PARTE 2 (PUNTOS 2, 3, 5, 6 Y 7)
+   ============================================================================ */
+(function applyMasterUpdatePart2() {
+  // PUNTO 7: EN 7 LABS ESPECIALIZADOS QUITAR EJECUCIÓN DIRECTA Y ARREGLAR "EJECUTAR EJECUTAR"
+  const prevRenderSpecClean = window.renderSpecializedModule;
+  if (typeof prevRenderSpecClean === 'function') {
+    window.renderSpecializedModule = function () {
+      prevRenderSpecClean.apply(this, arguments);
+      const panel = document.getElementById('specWorkspacePanel');
+      if (!panel) return;
+
+      panel.querySelectorAll('button').forEach(btn => {
+        const oc = (btn.getAttribute('onclick') || '').toLowerCase();
+        if (oc.includes('runguidedstep')) {
+          const cleanCmd = btn.textContent
+            .replace(/^(?:▶\s*)?(?:Ejecutar\s+)+/i, '')
+            .trim();
+          const badge = document.createElement('code');
+          badge.className = 'cmd-pill-hint';
+          badge.style.cssText = 'background:#050811; border:1px solid #38bdf8; padding:0.28rem 0.55rem; border-radius:6px; color:#fde047; font-size:0.76rem; user-select:text;';
+          badge.textContent = `$ ${cleanCmd}`;
+          badge.title = 'Escríbelo en la terminal de abajo (usa TAB para autocompletar)';
+          btn.replaceWith(badge);
+        }
+      });
+    };
+  }
+
+  // PUNTO 6: AMPLIAR ALCANCE EN PENTESTING + INDICADORES DE PELIGROSIDAD EN SIEM/CARRERA/PENTEST
+  const prevRenderPtDeep = window.renderPentestHub;
+  if (typeof prevRenderPtDeep === 'function') {
+    window.renderPentestHub = function () {
+      prevRenderPtDeep.apply(this, arguments);
+      const view = document.getElementById('viewPentest');
+      const off = (state.pentestOffers || new Array()).find(o => o.id === state.activePentestId);
+      if (!view || !off) return;
+
+      const scopeCard = Array.from(view.querySelectorAll('.spec-card-box')).find(b => b.textContent.includes('Alcance Técnico'));
+      if (scopeCard && !scopeCard.dataset.deepExpanded) {
+        scopeCard.dataset.deepExpanded = '1';
+        scopeCard.innerHTML = [
+          '\x3ch4 style="color:#f87171;">📋 Alcance Técnico, Vector CVSS &amp; Análisis de Peligrosidad\x3c/h4>',
+          `\x3cp style="color:#e2e8f0; margin-bottom:0.45rem; line-height:1.5;">\x3cstrong>Objetivo de Auditoría:\x3c/strong> ${off.objective}\x3c/p>`,
+          '\x3cdiv style="background:#050811; border:1px solid #334155; border-radius:6px; padding:0.55rem; margin-bottom:0.45rem; font-size:0.77rem;">',
+          `  \x3cdiv style="color:#fca5a5; font-family:Consolas,monospace; margin-bottom:0.25rem;">\x3cstrong>Vector CVSS v3.1:\x3c/strong> ${off.cvssVector} | ${off.cwe}\x3c/div>`,
+          `  \x3cdiv style="color:#cbd5e1; margin-bottom:0.2rem;">\x3cstrong style="color:#38bdf8;">🎯 Superficie Evaluada:\x3c/strong> ${off.scope} — Sin denegación de servicio (DoS) ni modificación destructiva.\x3c/div>`,
+          `  \x3cdiv style="color:#fde68a;">\x3cstrong style="color:#f59e0b;">🚨 Indicador de Peligrosidad:\x3c/strong> ${off.vulnType}. Si un atacante externo lo explota, compromete la confidencialidad e integridad de la plataforma.\x3c/div>`,
+          '\x3c/div>',
+          `\x3cdiv style="font-size:0.79rem; color:#86efac;">\x3cstrong>🛡️ Plan de Remediación Técnica:\x3c/strong> ${off.remediation.replace(/\n/g, ' ')}\x3c/div>`
+        ].join('\n');
+      }
+    };
+  }
+
+  const prevOpenWsDanger = window.openWorkspace;
+  if (typeof prevOpenWsDanger === 'function') {
+    window.openWorkspace = function (id) {
+      prevOpenWsDanger.apply(this, arguments);
+      const al = (state.alerts || new Array()).find(a => a.id === id);
+      const iocBox = document.getElementById('wsIocChips');
+      if (!al || !iocBox || document.getElementById('wsDangerIndicatorsCard')) return;
+
+      const isTp = al.expectedVerdict === 'True Positive';
+      const dangerCard = document.createElement('div');
+      dangerCard.id = 'wsDangerIndicatorsCard';
+      dangerCard.style.cssText = `margin-top:0.55rem; width:100%; background:#070c18; border:1px solid ${isTp ? '#c026d3' : '#22c55e'}; border-left:4px solid ${isTp ? '#e879f9' : '#4ade80'}; border-radius:7px; padding:0.55rem 0.7rem; font-size:0.76rem;`;
+      dangerCard.innerHTML = [
+        `\x3cstrong style="color:${isTp ? '#e879f9' : '#4ade80'}; display:block; margin-bottom:0.3rem;">🚨 Indicadores de Peligrosidad &amp; Contexto Técnico (${al.category || 'SIEM'})\x3c/strong>`,
+        '\x3cdiv style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:0.4rem; color:#e2e8f0;">',
+        `  \x3cdiv>\x3cstrong>Activo / Usuario:\x3c/strong> \x3ccode>${al.host}\x3c/code> (${al.user})\x3c/div>`,
+        `  \x3cdiv>\x3cstrong>Flujo de Red:\x3c/strong> \x3ccode>${al.srcIp}\x3c/code> → \x3ccode>${al.dstIp}\x3c/code>\x3c/div>`,
+        `  \x3cdiv>\x3cstrong>Dominio / Artefacto:\x3c/strong> \x3ccode>${al.domain || al.procFile || 'N/A'}\x3c/code>\x3c/div>`,
+        `  \x3cdiv>\x3cstrong>Riesgo Operativo:\x3c/strong> ${isTp ? 'Alto impacto potencial (Exfiltración / Persistencia / C2)' : 'Actividad administrativa / operativa verificable'}\x3c/div>`,
+        '\x3c/div>'
+      ].join('\n');
+      iocBox.appendChild(dangerCard);
+    };
+  }
+
+  // PUNTOS 2, 3 Y 5: PROYECTOS CON MOTIVO REAL + X-RAY AMPLIADO + ESCANEO PUERTOS EN FILA + CALIFICACIÓN
+  state.projectGrades = state.projectGrades || {};
+
+  const PROJECT_MOTIVES = {
+    'PRJ-01': 'En toda auditoría o administración de red, no puedes proteger lo que no sabes que existe. Este proyecto entrena cómo descubrir equipos ocultos, puertos abiertos y servicios desactualizados antes de que un atacante los encuentre.',
+    'PRJ-02': 'Las aplicaciones web modernas concentran la mayoría de brechas de datos. Aquí practicas cómo detectar y explotar fallos críticos del estándar OWASP Top 10 en un entorno realista para aprender a parcharlos.',
+    'PRJ-03': 'Las políticas de contraseñas débiles siguen siendo la puerta de entrada #1 en intrusiones. Auditar hashes offline demuestra por qué se requieren contraseñas largas, salting robusto y MFA.',
+    'PRJ-04': 'Un honeypot permite estudiar en vivo qué comandos y malware usan los atacantes reales sin poner en riesgo los servidores productivos de la empresa, alimentando el SIEM con IOCs propios.',
+    'PRJ-05': 'Las redes inalámbricas mal configuradas permiten intrusiones desde fuera del edificio físico. Este laboratorio enseña cómo auditar handshakes WPA2 y justificar la migración a WPA3-Enterprise.',
+    'PRJ-06': 'El factor humano es el eslabón más atacado. Simular campañas controladas y configurar SPF/DKIM/DMARC reduce drásticamente el éxito de suplantaciones corporativas.',
+    'PRJ-07': 'La inyección SQL permite leer o alterar bases de datos completas. Aquí validas la explotación con SQLMap y compruebas cómo las consultas parametrizadas cierran el fallo de raíz.'
+  };
+
+  const prevExecProjCmd = window.execProjectConsoleCommand;
+  window.execProjectConsoleCommand = function () {
+    const inp = document.getElementById('projCmdInput');
+    const raw = (inp ? inp.value : '').trim();
+    if (raw.toLowerCase().startsWith('nmap')) {
+      const proj = (typeof getAllProjectsPool === 'function' ? getAllProjectsPool() : new Array()).find(p => p.id === state.activeProjectId);
+      if (proj && proj.steps && proj.steps[0] && proj.steps[0].cmd.startsWith('nmap')) {
+        proj.steps[0].out = [
+          'Starting Nmap 7.95 ( https://nmap.org )',
+          'Nmap scan report for 192.168.1.15',
+          'Host is up (0.008s latency).',
+          'PORT     STATE SERVICE     VERSION',
+          '21/tcp   open  ftp         vsftpd 3.0.3 (Anonymous login allowed)',
+          '22/tcp   open  ssh         OpenSSH 8.9p1 Ubuntu',
+          '80/tcp   open  http        Apache httpd 2.4.52 ((Ubuntu))',
+          '445/tcp  open  netbios-ssn Samba smbd 4.15.13',
+          '3306/tcp open  mysql       MySQL 8.0.32 (Exposed to LAN)',
+          '8080/tcp open  http-proxy  Apache Tomcat 9.0.65'
+        ].join('\n');
+      }
+    }
+    if (typeof prevExecProjCmd === 'function') prevExecProjCmd.apply(this, arguments);
+  };
+
+  const prevRenderProj = window.renderPracticalProjectsHub;
+  if (typeof prevRenderProj === 'function') {
+    window.renderPracticalProjectsHub = function () {
+      prevRenderProj.apply(this, arguments);
+      const view = document.getElementById('viewProjects');
+      const proj = (typeof getAllProjectsPool === 'function' ? getAllProjectsPool() : new Array()).find(p => p.id === state.activeProjectId);
+      if (!view || !proj || !state.activeProjectId) return;
+
+      const leftPanel = view.querySelector('.panel');
+      if (leftPanel && !document.getElementById('projMotiveAndGradeBox')) {
+        const motiveText = PROJECT_MOTIVES[proj.id] || `Este proyecto práctico simula un escenario real de ${proj.topics} utilizando ${proj.tools} para construir evidencia verificable de portafolio.`;
+        const gradeVal = state.projectGrades[proj.id] || 0;
+
+        const extraBox = document.createElement('div');
+        extraBox.id = 'projMotiveAndGradeBox';
+        extraBox.innerHTML = [
+          '\x3cdiv class="spec-card-box" style="margin-bottom:0.65rem; border-color:#38bdf8; background:#07101f;">',
+          '  \x3ch4 style="color:#38bdf8;">🎯 ¿Por qué se realiza este proyecto y qué problema real resuelve?\x3c/h4>',
+          `  \x3cp style="font-size:0.79rem; color:#e2e8f0; line-height:1.48; margin:0;">${motiveText}\x3c/p>`,
+          '\x3c/div>',
+          '\x3cdiv class="spec-card-box" style="margin-bottom:0.65rem; border-color:#a855f7; background:#090d1a;">',
+          '  \x3ch4 style="color:#d8b4fe;">📝 Evidencia Obligatoria &amp; Calificación de Portafolio (Mín. 7/10)\x3c/h4>',
+          '  \x3cp style="font-size:0.75rem; color:#cbd5e1; margin-bottom:0.4rem;">1. Anota los puertos/hallazgos en tu \x3cstrong>🗒️ Evidencia &amp; Notas\x3c/strong> (abajo a la izquierda).\x3cbr>2. Redacta tus conclusiones técnicas aquí para calificar tu proyecto antes de cerrarlo:\x3c/p>',
+          `  \x3ctextarea id="projConclusionInp_${proj.id}" rows="3" placeholder="Resume qué descubriste en los puertos/servicios, cuál es el riesgo y cómo remediarlo...">${state.projectDraftNote?.[proj.id] || ''}\x3c/textarea>`,
+          '  \x3cdiv style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem; flex-wrap:wrap; gap:0.4rem;">',
+          `    \x3cspan style="font-size:0.77rem; color:${gradeVal >= 7 ? '#4ade80' : '#fbbf24'}; font-weight:700;">Nota actual: ${gradeVal}/10\x3c/span>`,
+          `    \x3cbutton type="button" class="btn btn-sm btn-primary" onclick="gradePracticalProjectSubmission('${proj.id}')">✅ Calificar Evidencias y Notas\x3c/button>`,
+          '  \x3c/div>',
+          `  \x3cdiv id="projGradeFeedback_${proj.id}" style="font-size:0.75rem; margin-top:0.35rem;">\x3c/div>`,
+          '\x3c/div>'
+        ].join('\n');
+
+        const finishBtn = leftPanel.querySelector('button[onclick*="completePracticalProject"]');
+        if (finishBtn) leftPanel.insertBefore(extraBox, finishBtn);
+        else leftPanel.appendChild(extraBox);
+      }
+
+      const xrayCard = view.querySelector('.xray-console-card');
+      if (xrayCard) {
+        const curStep = proj.steps[Math.min(projStepIdx, proj.steps.length - 1)];
+        xrayCard.innerHTML = [
+          '\x3cdiv class="xray-console-header">',
+          `  \x3cstrong style="color:#38bdf8; font-size:0.86rem;">🩻 X-Ray Técnico Ampliado — Proyecto ${proj.id} (Paso ${Math.min(projStepIdx + 1, proj.steps.length)}/${proj.steps.length})\x3c/strong>`,
+          `  \x3cspan class="xray-cmd-badge">${curStep.cmd.split(' ')[0]}\x3c/span>`,
+          '\x3c/div>',
+          '\x3cdiv class="xray-step-grid">',
+          `  \x3cdiv class="xray-step-item xray-step-what">\x3cstrong>1. 🎯 Objetivo de esta fase:\x3c/strong>\x3cspan>${curStep.goal || 'Ejecutar enumeración y validación técnica.'} · Sintaxis guía: \x3ccode style="color:#fde047;">${curStep.cmd}\x3c/code>\x3c/span>\x3c/div>`,
+          `  \x3cdiv class="xray-step-item xray-step-watch">\x3cstrong>2. 🔍 Análisis Técnico Profundo:\x3c/strong>\x3cspan>${curStep.xray} Observa cada puerto/servicio listado en fila (TCP/UDP, estado OPEN y versión) y captura la evidencia en tu Cuaderno.\x3c/span>\x3c/div>`,
+          '  \x3cdiv class="xray-step-item xray-step-next">\x3cstrong>3. 📋 Entregable:\x3c/strong>\x3cspan>Guarda los hallazgos en \x3cstrong>🗒️ Evidencia &amp; Notas\x3c/strong> y califica tus conclusiones a la izquierda (mínimo 7/10) para añadir el proyecto a tu Portafolio.\x3c/span>\x3c/div>',
+          '\x3c/div>'
+        ].join('\n');
+      }
+    };
+  }
+
+  window.gradePracticalProjectSubmission = function (projId) {
+    const ta = document.getElementById(`projConclusionInp_${projId}`);
+    const fb = document.getElementById(`projGradeFeedback_${projId}`);
+    const txt = (ta ? ta.value : '').trim();
+    state.projectDraftNote = state.projectDraftNote || {};
+    state.projectDraftNote[projId] = txt;
+
+    const pad = state.fieldEvidencePad || { iocs: '', cmds: '', notes: '' };
+    const hasPad = (pad.iocs + pad.cmds + pad.notes).trim().length >= 8;
+
+    let score = 0;
+    const tips = new Array();
+    if (hasPad) score += 3; else tips.push('captura comandos o IOCs en tu Cuaderno flotante "🗒️ Evidencia & Notas"');
+    if (txt.length >= 50) score += 3; else tips.push('redacta al menos 2-3 líneas completas en tus conclusiones');
+    if (/puerto|tcp|http|ssh|ftp|sql|hash|cowrie|wpa|spf|dmarc|ip|10\.|192\./i.test(txt)) score += 2; else tips.push('menciona los puertos, protocolos o indicadores técnicos encontrados');
+    if (/remedi|parche|bloquear|deshabilitar|wpa3|prepared|mfa|cerrar|segment/i.test(txt)) score += 2; else tips.push('incluye cómo remediar o proteger el sistema');
+
+    state.projectGrades[projId] = score;
+    saveState(`Calificación proyecto ${projId}: ${score}/10`);
+
+    if (fb) {
+      fb.innerHTML = score >= 7
+        ? `\x3cspan style="color:#4ade80; font-weight:700;">✅ ¡Aprobado con ${score}/10! Ya puedes finalizar el proyecto y añadirlo a tu Portafolio.\x3c/span>`
+        : `\x3cspan style="color:#f87171;">❌ Nota ${score}/10 (mínimo 7/10). Te falta: ${tips.join('; ')}.\x3c/span>`;
+    }
+    if (score >= 7 && typeof renderPracticalProjectsHub === 'function') renderPracticalProjectsHub();
+  };
+
+  const prevCompleteProj = window.completePracticalProject;
+  window.completePracticalProject = function (projId) {
+    if ((state.projectGrades[projId] || 0) < 7) {
+      if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+      showToast('🔒 Debes anotar tus evidencias en el Cuaderno y aprobar tus conclusiones con mínimo 7/10 antes de finalizar.');
+      return;
+    }
+    if (typeof prevCompleteProj === 'function') prevCompleteProj.apply(this, arguments);
+  };
+})();
+/* ============================================================================
+   1. FIX PARPADEO Y DUPLICADOS EN BANNER OSINT (1 SOLO BANNER FIJO ARRIBA DERECHA)
+   2. HISTORIAL DE PROYECTOS COMPLETADOS ABAJO (REPETICIÓN LIBRE)
+   3. SELECTOR DE TURNO (CONSOLA SIEM vs CARRERA SOC) + PANTALLA LIMPIA EN VIVO
+   ============================================================================ */
+(function initCleanShiftFocusAndOsintFix() {
+  // --------------------------------------------------------------------------
+  // 1. ESTILOS PARA MODO GUARDIA LIMPIA (OCULTA DISTRACCIONES AL INICIAR TURNO)
+  // --------------------------------------------------------------------------
+  const focusStyle = document.createElement('style');
+  focusStyle.textContent = `
+    body.focus-shift-active .mode-tabs { display: none !important; }
+    body.focus-shift-active header .top-controls button:not(.keep-in-shift) { display: none !important; }
+    body.focus-shift-active.shift-mode-siem #topSocCareerBtn { display: none !important; }
+    body.focus-shift-active.shift-mode-career #topSocCareerBtn { display: inline-flex !important; }
+  `;
+  document.head.appendChild(focusStyle);
+
+  // Neutralizar el renderizador viejo de bombillos OSINT para evitar el parpadeo entre 2 textos
+  window._disableOldOsintBulb = true;
+
+  function renderStaticSingleOsintBanner() {
+    // Eliminar cualquier banner OSINT que no esté dentro de #wsRightCol o #soarMainContainer
+    document.querySelectorAll('.osint-smart-bulb-tip').forEach(el => el.remove());
+
+    const visibleXrays = Array.from(document.querySelectorAll('.xray-console-card, .xray-box')).filter(el => el.offsetParent !== null);
+    if (!visibleXrays.length) return;
+
+    // En SIEM/Carrera elegir siempre el panel derecho (#soarXrayPreview) para que salga arriba a la derecha
+    const targetCard = visibleXrays.find(el => el.id === 'soarXrayPreview') || visibleXrays[0];
+    const parent = targetCard.parentElement;
+    if (!parent) return;
+
+    // Borrar duplicados en otros contenedores
+    document.querySelectorAll('.osint-top-bulb-banner').forEach(b => {
+      if (b.parentElement !== parent) b.remove();
+    });
+
+    const data = typeof window.getActiveScenarioIocData === 'function'
+      ? window.getActiveScenarioIocData()
+      : { ioc: '10.20.14.38', type: 'ip', source: 'Laboratorio' };
+
+    const signature = `${data.source}|${data.ioc}|${data.type}`;
+    let topBulb = parent.querySelector('.osint-top-bulb-banner');
+    if (topBulb && topBulb.dataset.lastSig === signature) return; // No re-renderizar si no cambió el caso (cero parpadeo)
+
+    if (!topBulb) {
+      topBulb = document.createElement('div');
+      topBulb.className = 'osint-top-bulb-banner';
+      topBulb.style.cssText = 'margin-bottom:0.6rem; background:linear-gradient(90deg, rgba(250,204,21,0.14), rgba(56,189,248,0.1)); border:1px solid #facc15; border-left:4px solid #facc15; border-radius:8px; padding:0.55rem 0.7rem; font-size:0.77rem; color:#fef08a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.45rem;';
+      parent.insertBefore(topBulb, targetCard);
+    }
+
+    const recMap = {
+      ip: { tools: 'AbuseIPDB, GreyNoise o VirusTotal', reason: `para validar reputación y reportes de la IP ${data.ioc}.` },
+      domain: { tools: 'Cisco Talos, VirusTotal o AlienVault OTX', reason: `para auditar antigüedad y reputación del dominio ${data.ioc}.` },
+      url: { tools: 'URLScan.io, PhishTank o URLhaus', reason: `para analizar el enlace ${data.ioc} en navegador aislado.` },
+      hash: { tools: 'MalwareBazaar, ANY.RUN o VirusTotal', reason: `para cotejar el hash SHA-256 contra familias de malware.` },
+      cve: { tools: 'CISA KEV y NVD (NIST)', reason: `para verificar explotación activa y severidad CVSS de ${data.ioc}.` }
+    };
+    const rec = recMap[data.type] || recMap.ip;
+
+    topBulb.dataset.lastSig = signature;
+    topBulb.innerHTML = [
+      `<div style="flex:1; min-width:210px;">💡 <strong>Sugerencia OSINT (${data.source}):</strong> Abre <strong>🧰 Arsenal OSINT</strong> y consulta <strong>${rec.tools}</strong> ${rec.reason}<br><span style="color:#7dd3fc; font-size:0.73rem;">Indicador: <code>${data.ioc}</code></span></div>`,
+      '\x3cbutton type="button" class="btn btn-sm" style="border-color:#facc15; background:#422006; color:#fde047; font-weight:700; white-space:nowrap;" onclick="openOsintArsenalModal()">🧰 Validar en Arsenal OSINT\x3c/button>'
+    ].join('');
+  }
+
+  setInterval(renderStaticSingleOsintBanner, 700);
+
+  // --------------------------------------------------------------------------
+  // 2. HISTORIAL DE PROYECTOS COMPLETADOS ABAJO (CON OPCIÓN DE REPETIR)
+  // --------------------------------------------------------------------------
+  const prevRenderProjHist = window.renderPracticalProjectsHub;
+  if (typeof prevRenderProjHist === 'function') {
+    window.renderPracticalProjectsHub = function () {
+      prevRenderProjHist.apply(this, arguments);
+      if (state.activeProjectId) return;
+
+      const view = document.getElementById('viewProjects');
+      if (!view) return;
+
+      const pool = typeof window.getAllProjectsPool === 'function' ? window.getAllProjectsPool() : [];
+      const doneList = pool.filter(p => !!state.projectsCompleted[p.id]);
+
+      // Separar activos vs completados en la vista de tarjetas
+      const grid = view.querySelector('div[style*="grid-template-columns"]');
+      if (grid && doneList.length > 0) {
+        Array.from(grid.children).forEach(card => {
+          if (card.textContent.includes('✅ Completado en CV')) {
+            card.style.display = 'none';
+          }
+        });
+      }
+
+      if (!document.getElementById('projectsCompletedArchivePanel')) {
+        const archiveBox = document.createElement('div');
+        archiveBox.id = 'projectsCompletedArchivePanel';
+        archiveBox.className = 'panel';
+        archiveBox.style.cssText = 'margin-top:1.4rem; border-color:#22c55e; background:#071310;';
+        archiveBox.innerHTML = [
+          '\x3cdiv class="panel-title">',
+          `  \x3cspan style="color:#4ade80;">🏆 Historial de Proyectos Completados (${doneList.length} en Portafolio — Repetición Libre)\x3c/span>`,
+          '  \x3cspan style="font-size:0.75rem; color:#86efac;">Tus proyectos aprobados quedan guardados aquí para repasarlos cuando quieras\x3c/span>',
+          '\x3c/div>',
+          doneList.length === 0
+            ? '\x3cp style="font-size:0.8rem; color:#94a3b8;">Aún no has finalizado ningún proyecto. Cuando apruebes uno (nota ≥ 7/10), aparecerá aquí automáticamente.\x3c/p>'
+            : `\x3cdiv style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:0.65rem;">${doneList.map(p => `
+                \x3cdiv class="spec-card-box" style="margin-bottom:0; border-color:#166534; background:#091a14;">
+                  \x3cdiv style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">
+                    \x3cspan class="badge badge-closed">✅ En Portafolio (${state.projectGrades?.[p.id] || 10}/10)\x3c/span>
+                    \x3cspan style="font-size:0.73rem; color:#fde047;">+${p.xp} XP\x3c/span>
+                  \x3c/div>
+                  \x3cstrong style="color:#fff; font-size:0.86rem; display:block; margin-bottom:0.25rem;">${p.icon} ${p.title}\x3c/strong>
+                  \x3cdiv style="font-size:0.72rem; color:#86efac; margin-bottom:0.45rem;">Herramientas: ${p.tools}\x3c/div>
+                  \x3cbutton type="button" class="btn btn-sm btn-primary" style="width:100%; justify-content:center;" onclick="openPracticalProjectRoom('${p.id}')">🔄 Repetir Proyecto\x3c/button>
+                \x3c/div>`).join('')}\x3c/div>`
+        ].join('\n');
+        view.appendChild(archiveBox);
+      }
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. SELECTOR DE TURNO (CONSOLA SIEM vs CARRERA SOC) + PANTALLA LIMPIA SIN DISTRACCIONES
+  // --------------------------------------------------------------------------
+  window.applyCleanShiftFocusLayout = function () {
+    const isShiftOn = !!state.shiftRunning;
+    const isCareer = state.siemWorkspaceMode === 'career';
+
+    document.body.classList.toggle('focus-shift-active', isShiftOn);
+    document.body.classList.toggle('shift-mode-career', isShiftOn && isCareer);
+    document.body.classList.toggle('shift-mode-siem', isShiftOn && !isCareer);
+
+    // Marcar exclusivamente los botones solicitados para que permanezcan visibles durante la guardia
+    const allowedTexts = [
+      'arsenal osint',
+      'taller de informes',
+      'x-ray',
+      'chuleta táctica',
+      'guía de estudio',
+      'radar',
+      'ruta de estudio',
+      'carrera soc',
+      'logros',
+      'ctrl+k',
+      'relevo'
+    ];
+
+    document.querySelectorAll('header .top-controls button').forEach(btn => {
+      const txt = (btn.textContent || '').toLowerCase();
+      const shouldKeep = allowedTexts.some(k => txt.includes(k));
+      btn.classList.toggle('keep-in-shift', shouldKeep);
+    });
+  };
+
+  window.openShiftDestinationChooserModal = function () {
+    let backdrop = document.getElementById('shiftChooserModal');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'shiftChooserModal';
+      backdrop.className = 'modal-backdrop';
+      backdrop.style.zIndex = '195';
+      document.body.appendChild(backdrop);
+    }
+
+    const c = state.socCareerV2 || { role: 'Analista SOC Junior L1', salaryCop: 2300000 };
+    backdrop.innerHTML = [
+      '\x3cdiv class="modal" style="max-width:560px; border:2px solid #22c55e;">',
+      '  \x3cdiv class="modal-header">',
+      '    \x3ch3 style="color:#4ade80;">▶️ Iniciar Turno — Selecciona tu Puesto de Guardia\x3c/h3>',
+      '    \x3cbutton type="button" class="btn btn-sm" onclick="closeModal(\'shiftChooserModal\')">✕\x3c/button>',
+      '  \x3c/div>',
+      '  \x3cp style="font-size:0.82rem; color:#cbd5e1; margin-bottom:0.75rem;">Al iniciar el turno se activará el \x3cstrong>Modo Guardia Limpia\x3c/strong> (ocultando las demás pestañas para evitar distracciones). Elige dónde deseas operar:\x3c/p>',
+      '  \x3cdiv style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">',
+      '    \x3cdiv class="spec-card-box" style="margin-bottom:0; border-color:#38bdf8; display:flex; flex-direction:column; justify-content:space-between;">',
+      '      \x3cdiv>',
+      '        \x3ch4 style="color:#38bdf8;">🛡️ Consola SIEM (Libre)\x3c/h4>',
+      '        \x3cp style="font-size:0.76rem; color:#94a3b8;">Entrenamiento operativo abierto con todos los kits forenses, Splunk SPL y Wireshark sin afectar tu salario ni reputación.\x3c/p>',
+      '      \x3c/div>',
+      '      \x3cbutton type="button" class="btn btn-primary" style="width:100%; justify-content:center; margin-top:0.65rem;" onclick="launchCleanFocusShift(\'training\')">▶️ Entrar a Consola SIEM\x3c/button>',
+      '    \x3c/div>',
+      '    \x3cdiv class="spec-card-box" style="margin-bottom:0; border-color:#4ade80; display:flex; flex-direction:column; justify-content:space-between;">',
+      '      \x3cdiv>',
+      '        \x3ch4 style="color:#4ade80;">🏢 Carrera SOC (Clientes)\x3c/h4>',
+      `        \x3cp style="font-size:0.76rem; color:#94a3b8;">Guardia profesional como \x3cstrong>${c.role}\x3c/strong>. Tus aciertos y errores impactan tu sueldo (${typeof formatCop === 'function' ? formatCop(c.salaryCop) : '$2.300.000 COP'}) y reputación.\x3c/p>`,
+      '      \x3c/div>',
+      '      \x3cbutton type="button" class="btn btn-green" style="width:100%; justify-content:center; margin-top:0.65rem;" onclick="launchCleanFocusShift(\'career\')">▶️ Entrar a Carrera SOC\x3c/button>',
+      '    \x3c/div>',
+      '  \x3c/div>',
+      '\x3c/div>'
+    ].join('\n');
+
+    backdrop.classList.add('open');
+  };
+
+  window.launchCleanFocusShift = function (targetMode) {
+    closeModal('shiftChooserModal');
+    if (typeof switchMainMode === 'function') switchMainMode('siem');
+    if (typeof switchSiemOperationalMode === 'function') switchSiemOperationalMode(targetMode);
+
+    if (typeof openIncomingHandoverModal === 'function') {
+      openIncomingHandoverModal();
+    } else {
+      state.shiftRunning = true;
+      updateTopMetrics();
+    }
+    applyCleanShiftFocusLayout();
+  };
+
+  const origToggleShift = window.toggleShift;
+  window.toggleShift = function () {
+    if (state.shiftRunning) {
+      if (typeof origToggleShift === 'function') origToggleShift.apply(this, arguments);
+      applyCleanShiftFocusLayout();
+      return;
+    }
+    openShiftDestinationChooserModal();
+  };
+
+  const prevUpdateTop = window.updateTopMetrics;
+  window.updateTopMetrics = function () {
+    if (typeof prevUpdateTop === 'function') prevUpdateTop.apply(this, arguments);
+    applyCleanShiftFocusLayout();
+  };
+
+  applyCleanShiftFocusLayout();
+})();
+/* ============================================================================
+   NUBE FLOTANTE DE CONTRATOS PENTEST EN TURNO + PROTECCIÓN DE ALERTAS CRÍTICAS
+   ============================================================================ */
+(function initFloatingPentestContractsQueue() {
+  state.floatingPentestQueue = state.floatingPentestQueue || [];
+  state.returnToShiftAfterPentest = state.returnToShiftAfterPentest || false;
+
+  // 1. Interceptar el pop-up de nueva oferta Pentest para respetar alertas Críticas y ofrecer Nube Flotante
+  const prevShowPtPopup = window.showPentestOfferPopup;
+  window.showPentestOfferPopup = function (offer) {
+    if (!offer) return;
+    if (!state.floatingPentestQueue.some(x => x.id === offer.id)) {
+      state.floatingPentestQueue.unshift(offer);
+      saveState(`Contrato ${offer.id} añadido a nube flotante`);
+    }
+    updateFloatingPentestCloudPill();
+
+    // Verificar si hay una alerta Critical activa en investigación o pendiente
+    const activeCritical = (state.alerts || []).find(
+      a => a.severity === 'Critical' && a.status !== 'Closed' && (a.id === state.assignedAlertId || a.status === 'In Progress')
+    );
+
+    if (typeof prevShowPtPopup === 'function') prevShowPtPopup.apply(this, arguments);
+
+    const modal = document.getElementById('pentestIncomingOfferModal');
+    if (!modal) return;
+
+    const btnRow = modal.querySelector('div[style*="justify-content:flex-end"]');
+    if (!btnRow) return;
+
+    if (activeCritical) {
+      // Si hay una alerta Critical en curso, bloquear salto inmediato para no perder SLA
+      const acceptBtn = btnRow.querySelector('.btn-red');
+      if (acceptBtn) {
+        acceptBtn.disabled = true;
+        acceptBtn.style.opacity = '0.45';
+        acceptBtn.textContent = '🔒 Termina primero tu Alerta Critical';
+      }
+
+      const bodyBox = modal.querySelector('div[style*="rgba(127,29,29"]');
+      if (bodyBox && !document.getElementById('critSlaProtectNotice')) {
+        const warn = document.createElement('div');
+        warn.id = 'critSlaProtectNotice';
+        warn.style.cssText = 'margin-top:0.55rem; background:#451a03; border:1px solid #f59e0b; color:#fde68a; padding:0.45rem 0.6rem; border-radius:6px; font-size:0.77rem;';
+        warn.innerHTML = `⚠️ <strong>Prioridad SLA Activa:</strong> Estás atendiendo la alerta crítica <strong>${activeCritical.id}</strong>. Deja este contrato en tu <strong>Nube Flotante</strong> y ábrelo apenas cierres el incidente.`;
+        bodyBox.appendChild(warn);
+      }
+    }
+
+    // Cambiar texto del botón secundario a "☁️ Dejar en Nube Flotante"
+    const queueBtn = btnRow.querySelector('button:not(.btn-red)');
+    if (queueBtn) {
+      queueBtn.textContent = '☁️ Dejar en Nube Flotante';
+      queueBtn.onclick = function () {
+        closeModal('pentestIncomingOfferModal');
+        updateFloatingPentestCloudPill();
+        showToast(`☁️ Contrato ${offer.client} guardado en tu Nube Flotante superior.`);
+      };
+    }
+  };
+
+  // 2. Renderizar la Nube Flotante superior cuando existan contratos pendientes
+  window.updateFloatingPentestCloudPill = function () {
+    const pending = (state.pentestOffers || []).filter(o => !state.pentestCompletedIds[o.id]);
+    let pill = document.getElementById('floatingPentestCloudBtn');
+
+    if (pending.length === 0) {
+      if (pill) pill.style.display = 'none';
+      return;
+    }
+
+    if (!pill) {
+      pill = document.createElement('button');
+      pill.type = 'button';
+      pill.id = 'floatingPentestCloudBtn';
+      pill.className = 'btn';
+      pill.style.cssText = 'position:fixed; top:14px; right:22px; z-index:210; background:linear-gradient(90deg,#3b0d1e,#7f1d1d); border:2px solid #f87171; color:#fecaca; border-radius:999px; padding:0.45rem 0.9rem; font-weight:800; box-shadow:0 6px 22px rgba(239,68,68,0.45);';
+      pill.onclick = openFloatingPentestContractsModal;
+      document.body.appendChild(pill);
+    }
+
+    pill.style.display = 'inline-flex';
+    pill.innerHTML = `☁️ Contratos Pentest (${pending.length})`;
+  };
+
+  // 3. Modal de la Nube Flotante para elegir y ejecutar un contrato sin perder el contexto del turno
+  window.openFloatingPentestContractsModal = function () {
+    const activeCritical = (state.alerts || []).find(
+      a => a.severity === 'Critical' && a.status !== 'Closed' && (a.id === state.assignedAlertId || a.status === 'In Progress')
+    );
+
+    let backdrop = document.getElementById('floatingPentestListModal');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'floatingPentestListModal';
+      backdrop.className = 'modal-backdrop';
+      backdrop.style.zIndex = '215';
+      document.body.appendChild(backdrop);
+    }
+
+    const pending = (state.pentestOffers || []).filter(o => !state.pentestCompletedIds[o.id]);
+    backdrop.innerHTML = [
+      '\x3cdiv class="modal" style="max-width:680px; border:2px solid #f87171;">',
+      '  \x3cdiv class="modal-header">',
+      `    \x3ch3 style="color:#fca5a5;">☁️ Nube Flotante — Contratos de Pentesting en Cola (${pending.length})\x3c/h3>`,
+      '    \x3cbutton type="button" class="btn btn-sm" onclick="closeModal(\'floatingPentestListModal\')">✕\x3c/button>',
+      '  \x3c/div>',
+      activeCritical
+        ? `\x3cdiv style="background:#451a03; border:1px solid #f59e0b; color:#fde68a; padding:0.55rem 0.7rem; border-radius:7px; font-size:0.79rem; margin-bottom:0.65rem;">🚨 <strong>Alerta Critical en Curso (${activeCritical.id}):</strong> Finaliza primero la contención de tu incidente crítico antes de iniciar una auditoría ofensiva.\x3c/div>`
+        : '\x3cp style="font-size:0.8rem; color:#cbd5e1; margin-bottom:0.65rem;">Selecciona un contrato para abrir el laboratorio ofensivo (tu turno queda pausado de forma segura y podrás volver con un clic):\x3c/p>',
+      '  \x3cdiv style="display:flex; flex-direction:column; gap:0.5rem; max-height:55vh; overflow-y:auto;">',
+      pending.map(o => `
+        \x3cdiv style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:0.65rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+          <div>
+            \x3cstrong style="color:#fff; font-size:0.88rem;">🏢 ${o.client} \x3cspan style="color:#fbbf24;">(+${o.rewardXp} XP)\x3c/span>\x3c/strong>\x3cbr>
+            \x3cspan style="font-size:0.75rem; color:#94a3b8;">${o.pathTag} · IP: \x3ccode>${o.targetIp}\x3c/code> · CVSS: ${o.cvssScore}\x3c/span>
+          </div>
+          \x3cbutton type="button" class="btn btn-sm btn-red" ${activeCritical ? 'disabled style="opacity:0.45;"' : ''} onclick="startContractFromFloatingCloud('${o.id}')">${activeCritical ? '🔒 Alerta Critical Activa' : '🚀 Auditar Contrato'}\x3c/button>
+        </div>`).join(''),
+      '  \x3c/div>',
+      '\x3c/div>'
+    ].join('\n');
+
+    backdrop.classList.add('open');
+  };
+
+  window.startContractFromFloatingCloud = function (offerId) {
+    closeModal('floatingPentestListModal');
+    const off = (state.pentestOffers || []).find(o => o.id === offerId);
+    if (!off) return;
+
+    off.status = 'Accepted';
+    state.activePentestId = offerId;
+    if (state.shiftRunning) {
+      state.returnToShiftAfterPentest = true;
+    }
+
+    // Permitir ver la vista de Pentesting sin perder el estado del turno
+    document.body.classList.remove('focus-shift-active');
+    if (typeof switchMainMode === 'function') switchMainMode('pentest');
+    saveState(`Iniciando contrato ${offerId} desde nube flotante`);
+  };
+
+  // Añadir botón "⬅️ Volver a mi Guardia Activa" en Pentesting si venía de un turno
+  const prevRenderPtCloud = window.renderPentestHub;
+  if (typeof prevRenderPtCloud === 'function') {
+    window.renderPentestHub = function () {
+      prevRenderPtCloud.apply(this, arguments);
+      updateFloatingPentestCloudPill();
+
+      const view = document.getElementById('viewPentest');
+      const bannerBtns = view ? view.querySelector('.siem-banner > div:last-child') : null;
+      if (bannerBtns && state.returnToShiftAfterPentest && !document.getElementById('btnReturnToActiveShift')) {
+        const retBtn = document.createElement('button');
+        retBtn.type = 'button';
+        retBtn.id = 'btnReturnToActiveShift';
+        retBtn.className = 'btn btn-sm btn-green';
+        retBtn.textContent = '⬅️ Volver a mi Guardia Activa';
+        retBtn.onclick = function () {
+          state.returnToShiftAfterPentest = false;
+          if (typeof switchMainMode === 'function') switchMainMode('siem');
+          if (typeof applyCleanShiftFocusLayout === 'function') applyCleanShiftFocusLayout();
+        };
+        bannerBtns.insertBefore(retBtn, bannerBtns.firstChild);
+      }
+    };
+  }
+
+  setInterval(updateFloatingPentestCloudPill, 1500);
+  setTimeout(updateFloatingPentestCloudPill, 400);
+})();
+/* ============================================================================
+   FIX POSICIÓN NUBE FLOTANTE DE CONTRATOS (ABAJO AL CENTRO SIN TAPAR BOTONES)
+   ============================================================================ */
+(function repositionFloatingPentestCloudPill() {
+  setInterval(() => {
+    const pill = document.getElementById('floatingPentestCloudBtn');
+    if (!pill) return;
+    pill.style.top = 'auto';
+    pill.style.right = 'auto';
+    pill.style.bottom = '18px';
+    pill.style.left = '50%';
+    pill.style.transform = 'translateX(-50%)';
+  }, 500);
+})();
+/* ============================================================================
+   NUBE FLOTANTE COMPACTA (☁️ N) SOLO EN TURNO SIEM/CARRERA + ARRASTRABLE LIBRE
+   ============================================================================ */
+(function initDraggableCompactShiftCloud() {
+  let isDraggingCloud = false;
+  let hasMovedCloud = false;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
+
+  window.updateFloatingPentestCloudPill = function () {
+    const pending = (state.pentestOffers || []).filter(o => !state.pentestCompletedIds[o.id]);
+    const isShiftActive = !!state.shiftRunning && document.getElementById('viewSiem')?.style.display !== 'none';
+    let pill = document.getElementById('floatingPentestCloudBtn');
+
+    // Solo visible cuando hay turno activo en SIEM/Carrera y existen contratos pendientes
+    if (!isShiftActive || pending.length === 0) {
+      if (pill) pill.style.display = 'none';
+      return;
+    }
+
+    if (!pill) {
+      pill = document.createElement('button');
+      pill.type = 'button';
+      pill.id = 'floatingPentestCloudBtn';
+      pill.className = 'btn';
+      pill.style.cssText = 'position:fixed; bottom:78px; right:22px; z-index:210; background:linear-gradient(135deg,#3b0d1e,#7f1d1d); border:2px solid #f87171; color:#fff; border-radius:999px; padding:0.48rem 0.85rem; font-size:0.9rem; font-weight:800; box-shadow:0 6px 20px rgba(239,68,68,0.5); cursor:grab; user-select:none;';
+      pill.title = 'Contratos Pentest pendientes (Arrastra para mover · Clic para abrir)';
+
+      // Soporte de arrastre con mouse
+      pill.addEventListener('mousedown', function (e) {
+        isDraggingCloud = true;
+        hasMovedCloud = false;
+        const rect = pill.getBoundingClientRect();
+        dragOffsetX = e.clientX - rect.left;
+        dragOffsetY = e.clientY - rect.top;
+        pill.style.cursor = 'grabbing';
+      });
+
+      document.addEventListener('mousemove', function (e) {
+        if (!isDraggingCloud || !pill) return;
+        hasMovedCloud = true;
+        pill.style.bottom = 'auto';
+        pill.style.right = 'auto';
+        pill.style.transform = 'none';
+        pill.style.left = Math.max(8, Math.min(window.innerWidth - pill.offsetWidth - 8, e.clientX - dragOffsetX)) + 'px';
+        pill.style.top = Math.max(8, Math.min(window.innerHeight - pill.offsetHeight - 8, e.clientY - dragOffsetY)) + 'px';
+      });
+
+      document.addEventListener('mouseup', function () {
+        if (isDraggingCloud && pill) {
+          isDraggingCloud = false;
+          pill.style.cursor = 'grab';
+        }
+      });
+
+      pill.onclick = function (e) {
+        if (hasMovedCloud) {
+          e.preventDefault();
+          hasMovedCloud = false;
+          return;
+        }
+        if (typeof openFloatingPentestContractsModal === 'function') {
+          openFloatingPentestContractsModal();
+        }
+      };
+
+      document.body.appendChild(pill);
+    }
+
+    pill.style.display = 'inline-flex';
+    pill.innerHTML = `☁️ ${pending.length}`;
+  };
+
+  setInterval(window.updateFloatingPentestCloudPill, 500);
+  window.updateFloatingPentestCloudPill();
+})();
+/* ============================================================================
+   FIX DEFINITIVO ARRASTRE LIBRE + MEMORIA DE POSICIÓN PARA LA NUBE (☁️ N)
+   ============================================================================ */
+(function enablePersistentFreeDragForPentestCloud() {
+  state.pentestCloudPos = state.pentestCloudPos || null;
+
+  function applySavedOrDefaultCloudPos(pill) {
+    if (!pill) return;
+    if (state.pentestCloudPos && typeof state.pentestCloudPos.left === 'number') {
+      pill.style.bottom = 'auto';
+      pill.style.right = 'auto';
+      pill.style.transform = 'none';
+      pill.style.left = Math.max(8, Math.min(window.innerWidth - 70, state.pentestCloudPos.left)) + 'px';
+      pill.style.top = Math.max(8, Math.min(window.innerHeight - 45, state.pentestCloudPos.top)) + 'px';
+    } else {
+      pill.style.top = 'auto';
+      pill.style.left = 'auto';
+      pill.style.transform = 'none';
+      pill.style.bottom = '78px';
+      pill.style.right = '22px';
+    }
+  }
+
+  let dragging = false;
+  let moved = false;
+  let offX = 0;
+  let offY = 0;
+
+  document.addEventListener('mousedown', function (e) {
+    const pill = e.target.closest('#floatingPentestCloudBtn');
+    if (!pill) return;
+    dragging = true;
+    moved = false;
+    const rect = pill.getBoundingClientRect();
+    offX = e.clientX - rect.left;
+    offY = e.clientY - rect.top;
+    pill.style.cursor = 'grabbing';
+  }, true);
+
+  document.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    const pill = document.getElementById('floatingPentestCloudBtn');
+    if (!pill) return;
+    moved = true;
+    const nextL = Math.max(8, Math.min(window.innerWidth - pill.offsetWidth - 8, e.clientX - offX));
+    const nextT = Math.max(8, Math.min(window.innerHeight - pill.offsetHeight - 8, e.clientY - offY));
+    pill.style.bottom = 'auto';
+    pill.style.right = 'auto';
+    pill.style.transform = 'none';
+    pill.style.left = nextL + 'px';
+    pill.style.top = nextT + 'px';
+    state.pentestCloudPos = { left: nextL, top: nextT };
+  }, true);
+
+  document.addEventListener('mouseup', function () {
+    if (!dragging) return;
+    dragging = false;
+    const pill = document.getElementById('floatingPentestCloudBtn');
+    if (pill) pill.style.cursor = 'grab';
+    if (moved && typeof saveState === 'function') {
+      saveState('Posición nube guardada');
+    }
+  }, true);
+
+  // Asegurar que ningún intervalo viejo vuelva a mover la nube
+  setInterval(() => {
+    const pill = document.getElementById('floatingPentestCloudBtn');
+    if (pill && !dragging) {
+      applySavedOrDefaultCloudPos(pill);
+    }
+  }, 350);
+})();
+/* ============================================================================
+   FIX REANUDAR TURNO: CONTINUAR DIRECTO SI EL TURNO ESTABA PAUSADO
+   ============================================================================ */
+(function fixResumeShiftWithoutReaskingDestination() {
+  const prevToggle = window.toggleShift;
+
+  window.toggleShift = function () {
+    // 1. Si el turno está corriendo -> Pausar
+    if (state.shiftRunning) {
+      if (typeof prevToggle === 'function') prevToggle.apply(this, arguments);
+      if (typeof applyCleanShiftFocusLayout === 'function') applyCleanShiftFocusLayout();
+      return;
+    }
+
+    // 2. Si el turno estaba PAUSADO (ya tiene tiempo acumulado > 0) -> Reanudar directo donde ibas
+    if ((state.shiftElapsedSec || 0) > 0) {
+      state.shiftRunning = true;
+      clearInterval(shiftInterval);
+      shiftInterval = setInterval(onShiftTick, 1000);
+      if (typeof scheduleNextAutonomousAlert === 'function') {
+        state.shiftActive = true;
+        scheduleNextAutonomousAlert();
+      }
+      saveState('Turno reanudado');
+      updateTopMetrics();
+      if (typeof applyCleanShiftFocusLayout === 'function') applyCleanShiftFocusLayout();
+      showToast(`▶️ Turno reanudado en ${state.siemWorkspaceMode === 'career' ? 'Carrera SOC' : 'Consola SIEM'}.`);
+      return;
+    }
+
+    // 3. Si es un turno NUEVO desde cero (00:00:00) -> Abrir selector de destino
+    if (typeof openShiftDestinationChooserModal === 'function') {
+      openShiftDestinationChooserModal();
+    } else if (typeof prevToggle === 'function') {
+      prevToggle.apply(this, arguments);
+    }
+  };
+})();
+/* ============================================================================
+   NUBE FLOTANTE ESTÁTICA Y ARRASTRABLE (SIN MOVIMIENTOS FANTASMA)
+   ============================================================================ */
+(function initRockSolidDraggableCloud() {
+  // 1. Ocultar definitivamente el botón viejo que tenía intervalos peleando
+  const hideOldStyle = document.createElement('style');
+  hideOldStyle.textContent = '#floatingPentestCloudBtn { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
+  document.head.appendChild(hideOldStyle);
+
+  state.pentestCloudPos = state.pentestCloudPos || { left: null, top: null };
+  let isDragging = false;
+  let wasDragged = false;
+  let startOffsetX = 0;
+  let startOffsetY = 0;
+
+  function getOrCreateCleanCloud() {
+    let cloud = document.getElementById('cleanDraggablePentestCloud');
+    if (cloud) return cloud;
+
+    cloud = document.createElement('div');
+    cloud.id = 'cleanDraggablePentestCloud';
+    cloud.style.cssText = [
+      'position: fixed;',
+      'z-index: 220;',
+      'background: linear-gradient(135deg, #450a0a, #991b1b);',
+      'border: 2px solid #f87171;',
+      'color: #ffffff;',
+      'border-radius: 999px;',
+      'padding: 0.5rem 0.9rem;',
+      'font-size: 0.92rem;',
+      'font-weight: 800;',
+      'box-shadow: 0 6px 20px rgba(239, 68, 68, 0.5);',
+      'cursor: grab;',
+      'user-select: none;',
+      'display: none;',
+      'align-items: center;',
+      'gap: 0.35rem;'
+    ].join(' ');
+    cloud.title = 'Contratos Pentest en cola (Arrastra para mover · Clic para abrir)';
+
+    // Aplicar posición guardada o esquina derecha por defecto UNA SOLA VEZ
+    if (typeof state.pentestCloudPos.left === 'number' && typeof state.pentestCloudPos.top === 'number') {
+      cloud.style.left = state.pentestCloudPos.left + 'px';
+      cloud.style.top = state.pentestCloudPos.top + 'px';
+    } else {
+      cloud.style.bottom = '82px';
+      cloud.style.right = '24px';
+    }
+
+    cloud.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      isDragging = true;
+      wasDragged = false;
+      const rect = cloud.getBoundingClientRect();
+      startOffsetX = e.clientX - rect.left;
+      startOffsetY = e.clientY - rect.top;
+      cloud.style.cursor = 'grabbing';
+    });
+
+    window.addEventListener('mousemove', function (e) {
+      if (!isDragging) return;
+      wasDragged = true;
+      const maxL = window.innerWidth - cloud.offsetWidth - 8;
+      const maxT = window.innerHeight - cloud.offsetHeight - 8;
+      const nextL = Math.max(8, Math.min(maxL, e.clientX - startOffsetX));
+      const nextT = Math.max(8, Math.min(maxT, e.clientY - startOffsetY));
+
+      cloud.style.bottom = 'auto';
+      cloud.style.right = 'auto';
+      cloud.style.left = nextL + 'px';
+      cloud.style.top = nextT + 'px';
+    });
+
+    window.addEventListener('mouseup', function () {
+      if (!isDragging) return;
+      isDragging = false;
+      cloud.style.cursor = 'grab';
+      if (wasDragged) {
+        const rect = cloud.getBoundingClientRect();
+        state.pentestCloudPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+        if (typeof saveState === 'function') saveState('Posición nube guardada');
+      }
+    });
+
+    cloud.addEventListener('click', function () {
+      if (wasDragged) {
+        wasDragged = false;
+        return;
+      }
+      if (typeof openFloatingPentestContractsModal === 'function') {
+        openFloatingPentestContractsModal();
+      }
+    });
+
+    document.body.appendChild(cloud);
+    return cloud;
+  }
+
+  // Solo actualiza visibilidad y número (NUNCA toca top/left/right/bottom)
+  function syncCleanCloudVisibilityAndCount() {
+    const cloud = getOrCreateCleanCloud();
+    const pending = (state.pentestOffers || []).filter(o => !state.pentestCompletedIds[o.id]);
+    const inActiveShift = !!state.shiftRunning && document.getElementById('viewSiem')?.style.display !== 'none';
+
+    if (!inActiveShift || pending.length === 0) {
+      cloud.style.display = 'none';
+      return;
+    }
+
+    cloud.style.display = 'inline-flex';
+    const label = `☁️ ${pending.length}`;
+    if (cloud.textContent !== label) {
+      cloud.textContent = label;
+    }
+  }
+
+  setInterval(syncCleanCloudVisibilityAndCount, 800);
+  syncCleanCloudVisibilityAndCount();
+})();
+/* ============================================================================
+   FIX ENTREGA DE TURNO: CERRAR GUARDIA COMPLETA Y DEJAR EN "▶️ INICIAR TURNO"
+   ============================================================================ */
+(function fixHandoverClosesShiftCompletely() {
+  const prevPauseAndSave = window.pauseAndSaveHandover;
+
+  window.pauseAndSaveHandover = function () {
+    if (typeof prevPauseAndSave === 'function') {
+      prevPauseAndSave.apply(this, arguments);
+    }
+
+    // Al entregar el turno, la guardia finaliza por completo (no queda en pausa)
+    state.shiftRunning = false;
+    state.shiftActive = false;
+    state.shiftElapsedSec = 0;
+    state.shiftRemainingSec = state.shiftDurationSec || 1800;
+
+    if (typeof clearInterval === 'function' && window._autoShiftCountdownTimer) {
+      clearInterval(window._autoShiftCountdownTimer);
+    }
+
+    saveState('Turno entregado y finalizado');
+    updateTopMetrics();
+    if (typeof applyCleanShiftFocusLayout === 'function') {
+      applyCleanShiftFocusLayout();
+    }
+    showToast('✅ Turno entregado con éxito. Listo para iniciar una nueva guardia cuando quieras.');
+  };
+})();
