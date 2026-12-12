@@ -23748,3 +23748,90 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     showToast('✅ Turno entregado con éxito. Listo para iniciar una nueva guardia cuando quieras.');
   };
 })();
+/* ============================================================================
+   FIX: BLOQUEAR LLEGADA DE ALERTAS HASTA QUE SE INICIE EL TURNO REALMENTE
+   ============================================================================ */
+(function enforceStrictShiftStartBeforeAlerts() {
+  // 1. Al cargar la página, garantizar que el turno esté detenido y sin temporizadores activos
+  if (typeof state !== 'undefined') {
+    state.shiftRunning = false;
+    state.shiftActive = false;
+  }
+  clearTimeout(window._autoShiftSpawnerTimer);
+  clearInterval(window._autoShiftCountdownTimer);
+
+  // 2. Sobrescribir el planificador para que dependa ÚNICAMENTE de state.shiftRunning === true
+  window.scheduleNextAutonomousAlert = function () {
+    clearTimeout(window._autoShiftSpawnerTimer);
+    clearInterval(window._autoShiftCountdownTimer);
+
+    if (typeof state === 'undefined' || state.shiftRunning !== true) {
+      if (typeof updatePaceStatusBadge === 'function') {
+        updatePaceStatusBadge('· En espera de turno', false);
+      }
+      return;
+    }
+
+    const cfg = typeof getDelayRangeBySelectedPace === 'function'
+      ? getDelayRangeBySelectedPace()
+      : { min: 25, max: 45, critProb: 0.25, label: 'Normal' };
+
+    window._nextAlertInSec = Math.floor(cfg.min + Math.random() * (cfg.max - cfg.min + 1));
+    if (typeof updatePaceStatusBadge === 'function') {
+      updatePaceStatusBadge(`· 🟢 Activo (${cfg.label}) · Llegada en ${window._nextAlertInSec}s`, true);
+    }
+
+    window._autoShiftCountdownTimer = setInterval(() => {
+      if (typeof state === 'undefined' || state.shiftRunning !== true) {
+        clearInterval(window._autoShiftCountdownTimer);
+        clearTimeout(window._autoShiftSpawnerTimer);
+        if (typeof updatePaceStatusBadge === 'function') {
+          updatePaceStatusBadge('· En espera de turno', false);
+        }
+        return;
+      }
+
+      window._nextAlertInSec = Math.max(0, window._nextAlertInSec - 1);
+      if (typeof updatePaceStatusBadge === 'function') {
+        updatePaceStatusBadge(`· 🟢 Activo (${cfg.label}) · Llegada en ${window._nextAlertInSec}s`, true);
+      }
+
+      if (window._nextAlertInSec <= 0) {
+        clearInterval(window._autoShiftCountdownTimer);
+        const isCrit = Math.random() < cfg.critProb;
+        if (typeof window.spawnIncomingAlert === 'function') {
+          window.spawnIncomingAlert(isCrit);
+        }
+        window.scheduleNextAutonomousAlert();
+      }
+    }, 1000);
+  };
+
+  // 3. Blindar el generador automático para que no dispare si el turno no ha iniciado
+  const prevSpawn = window.spawnIncomingAlert;
+  window.spawnIncomingAlert = function (forceCritical) {
+    // Si fue llamado por un temporizador automático sin turno activo, abortar
+    if (typeof state !== 'undefined' && state.shiftRunning !== true && arguments.length <= 1) {
+      return;
+    }
+    if (typeof prevSpawn === 'function') {
+      return prevSpawn.apply(this, arguments);
+    }
+  };
+
+  // 4. Asegurar que al pausar o reiniciar turno se detengan los temporizadores
+  const prevResetShift = window.resetCurrentShift;
+  window.resetCurrentShift = function () {
+    clearTimeout(window._autoShiftSpawnerTimer);
+    clearInterval(window._autoShiftCountdownTimer);
+    if (typeof prevResetShift === 'function') prevResetShift.apply(this, arguments);
+    if (typeof updatePaceStatusBadge === 'function') {
+      updatePaceStatusBadge('· En espera de turno', false);
+    }
+  };
+
+  // Actualizar etiqueta visual de inmediato
+  if (typeof updatePaceStatusBadge === 'function') {
+    updatePaceStatusBadge('· En espera de turno', false);
+  }
+})();
