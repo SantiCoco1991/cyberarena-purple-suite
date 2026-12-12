@@ -24154,4 +24154,1511 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     if (typeof playTacticalTone === 'function') playTacticalTone('success');
   };
 })();
+/* ============================================================================
+   UPGRADE MAESTRO FINAL: POPUP CRÍTICAS + CYBERCHEF + EDR/EML/SLA/TIMELINE + PAGOS PENTEST COP
+   ============================================================================ */
+(function initUltimateSocAndPentestSuite() {
+  state.incidentTimelineLogs = state.incidentTimelineLogs || {};
+
+  // Helper para registrar eventos en la Línea de Tiempo Forense del caso
+  window.recordIncidentTimelineEvent = function (alertId, actionText) {
+    if (!alertId) return;
+    if (!state.incidentTimelineLogs[alertId]) state.incidentTimelineLogs[alertId] = [];
+    const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const entry = `[${now}] ${actionText}`;
+    if (!state.incidentTimelineLogs[alertId].includes(entry)) {
+      state.incidentTimelineLogs[alertId].push(entry);
+    }
+    renderLiveTimelineWidget(alertId);
+  };
+
+  // ==========================================================================
+  // 1. PUENTE POP-UP PARA ALERTAS CRÍTICAS EN CONSOLA SIEM Y CARRERA SOC (NOC)
+  // ==========================================================================
+  window.triggerCriticalPopup = function (critAlert) {
+    if (!critAlert) return;
+    if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+
+    if (typeof window.showCriticalPopup === 'function') {
+      window.showCriticalPopup(critAlert);
+      // Enriquecer el modal con etiqueta de Cliente si viene de Carrera SOC
+      const body = document.getElementById('critModalBody');
+      if (body && critAlert.clientName && !body.innerHTML.includes(critAlert.clientName)) {
+        body.insertAdjacentHTML('afterbegin',
+          `<div style="background:#451a03; border:1px solid #f59e0b; color:#fde68a; padding:0.4rem 0.65rem; border-radius:6px; font-size:0.78rem; margin-bottom:0.5rem;">🏢 <strong>Cliente Afectado (Carrera NOC/SOC):</strong> ${critAlert.clientName} (${critAlert.clientSector || 'Corporativo'})</div>`
+        );
+      }
+      return;
+    }
+
+    // Fallback si el modal nativo no estuviera cargado
+    showToast(`🚨 ALERTA CRÍTICA: [${critAlert.id}] ${critAlert.name}`);
+  };
+
+  // Garantizar que toda alerta Critical generada (manual o automática) dispare el Pop-up
+  const prevSpawnCritBridge = window.spawnIncomingAlert;
+  if (typeof prevSpawnCritBridge === 'function') {
+    window.spawnIncomingAlert = function () {
+      const beforeTopId = state.alerts && state.alerts[0] ? state.alerts[0].id : null;
+      const res = prevSpawnCritBridge.apply(this, arguments);
+      const newest = state.alerts && state.alerts[0];
+      if (newest && newest.id !== beforeTopId && newest.severity === 'Critical') {
+        const modalOpen = document.getElementById('criticalAlertModal')?.classList.contains('open');
+        if (!modalOpen) {
+          window.triggerCriticalPopup(newest);
+        }
+      }
+      return res;
+    };
+  }
+
+  // ==========================================================================
+  // 2. QUINTA PESTAÑA: 🍳 CYBERCHEF / DECODE EN LA MULTICONSOLA FORENSE
+  // ==========================================================================
+  window.runCyberChefRecipe = function (prefix, recipe) {
+    const inp = document.getElementById(`${prefix}_chefInput`);
+    const out = document.getElementById(`${prefix}_chefOutput`);
+    const xray = document.getElementById(`${prefix}_chefExplain`);
+    if (!inp || !out) return;
+
+    const raw = inp.value.trim();
+    if (!raw) {
+      out.textContent = '⚠️ Pega un texto codificado arriba o pulsa "⚡ Traer Payload del Caso".';
+      return;
+    }
+
+    let result = '';
+    let explanation = '';
+
+    try {
+      if (recipe === 'b64_decode') {
+        // Limpiar si viene con comando powershell -enc
+        const cleanB64 = raw.replace(/.*(?:-enc|-encodedcommand)\s+/i, '').replace(/['"]/g, '').trim();
+        const binStr = atob(cleanB64);
+        // Detectar UTF-16LE típico de PowerShell
+        result = binStr.includes('\u0000') ? binStr.replace(/\u0000/g, '') : binStr;
+        explanation = 'Base64 Decode: Los atacantes codifican comandos PowerShell en Base64 (-enc) para ocultar palabras clave maliciosas a reglas simples de detección.';
+      } else if (recipe === 'url_decode') {
+        result = decodeURIComponent(raw.replace(/\+/g, ' '));
+        explanation = 'URL Decode: Convierte caracteres porcentuales (%20, %27, %3C) en texto legible para revelar inyecciones SQL o XSS ocultas en peticiones HTTP.';
+      } else if (recipe === 'hex_decode') {
+        const hexClean = raw.replace(/0x|\\x|\s+/gi, '');
+        let str = '';
+        for (let i = 0; i < hexClean.length; i += 2) {
+          str += String.fromCharCode(parseInt(hexClean.substr(i, 2), 16));
+        }
+        result = str || 'No se detectaron bytes hexadecimales válidos.';
+        explanation = 'From Hex: Traduce volcados hexadecimales de memoria o paquetes Wireshark a texto ASCII legible.';
+      } else if (recipe === 'rot13') {
+        result = raw.replace(/[a-zA-Z]/g, c => String.fromCharCode((c <= 'Z' ? 90 : 122) >= (c = c.charCodeAt(0) + 13) ? c : c - 26));
+        explanation = 'ROT13: Cifrado por desplazamiento de 13 letras usado en scripts ofuscados básicos.';
+      } else if (recipe === 'defang') {
+        result = raw.replace(/https?:\/\//gi, m => m.toLowerCase().replace('http', 'hxxp')).replace(/\./g, '[.]');
+        explanation = 'Defang IOC: Neutraliza URLs e IPs maliciosas (hxxp / [.]) para que puedas pegarlas en informes sin riesgo de hacer clic accidental.';
+      } else if (recipe === 'refang') {
+        result = raw.replace(/hxxps?:\/\//gi, m => m.toLowerCase().replace('hxxp', 'http')).replace(/\[\.\]/g, '.');
+        explanation = 'Refang IOC: Restaura el formato original de un indicador neutralizado para consultarlo en herramientas técnicas.';
+      }
+    } catch (err) {
+      result = '⚠️ Error al decodificar: verifica que la cadena corresponda al formato seleccionado.';
+      explanation = 'Asegúrate de haber seleccionado la receta correcta para el tipo de codificación.';
+    }
+
+    out.textContent = result;
+    if (xray) xray.textContent = `💡 X-Ray CyberChef: ${explanation}`;
+
+    if (prefix === 'siem' && state.assignedAlertId) {
+      window.recordIncidentTimelineEvent(state.assignedAlertId, `CyberChef (${recipe}) ejecutado sobre payload sospechoso`);
+    }
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+  };
+
+  window.loadActivePayloadIntoCyberChef = function (prefix) {
+    const inp = document.getElementById(`${prefix}_chefInput`);
+    if (!inp) return;
+
+    if (prefix === 'siem') {
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      const fullTxt = al ? `${al.name} ${al.summary} ${al.url || ''} ${(al.logs || []).join(' ')}` : '';
+      const b64Match = fullTxt.match(/(?:-enc|-encodedcommand)\s+([A-Za-z0-9+/=]{12,})/i);
+      if (b64Match) {
+        inp.value = b64Match[1];
+        showToast('⚡ Payload Base64 extraído del comando PowerShell del caso.');
+        return;
+      }
+      if (al && al.url) {
+        inp.value = al.url;
+        showToast('⚡ URL del incidente cargada en CyberChef.');
+        return;
+      }
+      // Payload de práctica por defecto si el caso actual no traía cadena codificada
+      inp.value = 'aQBlAHgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIABOAGUAdAAuAFcAZQBiAEMAbABpAGUAbgB0ACkALgBEAG8AdwBuAGwAbwBhAGQAUwB0AHIAaQBuAGcAKAAnAGgAdAB0AHAAOgAvAC8AOQAxAC4AMgA0ADAALgAxADEAOAAuADIAMgAvAHMAdABhAGcAZQAxAC4AcABzADEAJwApAA==';
+      showToast('⚡ Muestra PowerShell Base64 cargada para decodificación.');
+    } else {
+      const data = typeof getActiveScenarioIocData === 'function' ? getActiveScenarioIocData() : { url: 'https://login-verify.example' };
+      inp.value = data.url || 'https://portal-auth.example';
+      showToast('⚡ Indicador del laboratorio cargado en CyberChef.');
+    }
+  };
+
+  function injectCyberChefTabIntoDeck(prefix) {
+    const deck = document.getElementById(`${prefix}_multiDeck`);
+    if (!deck || document.getElementById(`${prefix}_tab_chef`)) return;
+
+    const tabBar = deck.firstElementChild;
+    const chefBtn = document.createElement('button');
+    chefBtn.type = 'button';
+    chefBtn.id = `${prefix}_tab_chef`;
+    chefBtn.className = 'btn btn-sm';
+    chefBtn.innerHTML = '🍳 CyberChef / Decode';
+    chefBtn.onclick = () => switchMultiConsoleTab(prefix, 'chef');
+    tabBar.appendChild(chefBtn);
+
+    const chefView = document.createElement('div');
+    chefView.id = `${prefix}_view_chef`;
+    chefView.style.cssText = 'display:none; background:#050811; border:1px solid #f59e0b; border-radius:8px; padding:0.65rem; font-size:0.75rem;';
+    chefView.innerHTML = [
+      '<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.45rem;">',
+      '  <strong style="color:#fbbf24;">🍳 CyberChef Forense — Decodificador &amp; Defang de IOCs</strong>',
+      `  <button type="button" class="btn btn-sm btn-primary" onclick="loadActivePayloadIntoCyberChef('${prefix}')">⚡ Traer Payload del Caso</button>`,
+      '</div>',
+      `<textarea id="${prefix}_chefInput" rows="2" placeholder="Pega aquí texto en Base64, URL codificada (%20), Hex o una URL maliciosa..." style="font-family:Consolas,monospace; font-size:0.74rem; background:#070d19; color:#fde047; margin-bottom:0.45rem;"></textarea>`,
+      '<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.45rem;">',
+      `  <button type="button" class="btn btn-sm btn-green" onclick="runCyberChefRecipe('${prefix}', 'b64_decode')">🔓 From Base64</button>`,
+      `  <button type="button" class="btn btn-sm" onclick="runCyberChefRecipe('${prefix}', 'url_decode')">🌐 URL Decode</button>`,
+      `  <button type="button" class="btn btn-sm" onclick="runCyberChefRecipe('${prefix}', 'hex_decode')">🔢 From Hex</button>`,
+      `  <button type="button" class="btn btn-sm" onclick="runCyberChefRecipe('${prefix}', 'rot13')">🔄 ROT13</button>`,
+      `  <button type="button" class="btn btn-sm btn-amber" onclick="runCyberChefRecipe('${prefix}', 'defang')">🛡️ Defang IOC</button>`,
+      `  <button type="button" class="btn btn-sm" onclick="runCyberChefRecipe('${prefix}', 'refang')">🔗 Refang IOC</button>`,
+      '</div>',
+      `<pre id="${prefix}_chefOutput" style="background:#03060c; border:1px solid #1e293b; padding:0.5rem; border-radius:6px; color:#4ade80; font-size:0.75rem; min-height:48px; white-space:pre-wrap; margin-bottom:0.4rem;">Resultado decodificado aparecerá aquí...</pre>`,
+      `<div id="${prefix}_chefExplain" style="color:#93c5fd; font-size:0.73rem;">💡 Selecciona una receta arriba para decodificar comandos ocultos o neutralizar IOCs.</div>`
+    ].join('\n');
+
+    deck.appendChild(chefView);
+  }
+
+  // Ampliar switchMultiConsoleTab para soportar la 5ª pestaña 'chef'
+  const prevSwitchDeck5 = window.switchMultiConsoleTab;
+  window.switchMultiConsoleTab = function (prefix, tab) {
+    injectCyberChefTabIntoDeck(prefix);
+    if (typeof prevSwitchDeck5 === 'function') prevSwitchDeck5.apply(this, arguments);
+
+    const chefBtn = document.getElementById(`${prefix}_tab_chef`);
+    const chefView = document.getElementById(`${prefix}_view_chef`);
+    if (chefBtn) chefBtn.className = (tab === 'chef') ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+    if (chefView) chefView.style.display = (tab === 'chef') ? 'block' : 'none';
+  };
+
+  setInterval(() => {
+    injectCyberChefTabIntoDeck('siem');
+    injectCyberChefTabIntoDeck('acad');
+  }, 600);
+
+  // ==========================================================================
+  // 3. SUITE FULL SOC L2 / CSIRT: ÁRBOL EDR INTERACTIVO + VISUAL .EML + SLA + TIMELINE
+  // ==========================================================================
+  function renderLiveTimelineWidget(alertId) {
+    const container = document.getElementById('wsTimelineBox');
+    if (!container) return;
+    const events = state.incidentTimelineLogs[alertId] || [];
+    container.innerHTML = [
+      '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.3rem;">',
+      '  <strong style="color:#38bdf8; font-size:0.78rem;">⏱️ Línea de Tiempo Forense del Incidente (Timeline CSIRT)</strong>',
+      `  <button type="button" class="btn btn-sm" style="font-size:0.7rem; padding:0.15rem 0.45rem;" onclick="copyTimelineToClipboard('${alertId}')">📋 Copiar Timeline</button>`,
+      '</div>',
+      events.length
+        ? `<div style="font-family:Consolas,monospace; font-size:0.73rem; color:#cbd5e1; display:flex; flex-direction:column; gap:0.2rem;">${events.map(e => `<div>• ${e}</div>`).join('')}</div>`
+        : '<div style="font-size:0.74rem; color:#94a3b8;">Las acciones que ejecutes en consola, CyberChef o SOAR se registrarán aquí automáticamente.</div>'
+    ].join('\n');
+  }
+
+  window.copyTimelineToClipboard = function (alertId) {
+    const lines = (state.incidentTimelineLogs[alertId] || []).join('\n');
+    if (!lines) return;
+    const ta = document.createElement('textarea');
+    ta.value = lines;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); showToast('📋 Línea de tiempo copiada para tu informe.'); } catch (e) {}
+    document.body.removeChild(ta);
+  };
+
+  window.killEdrMaliciousProcess = function (alertId, pid) {
+    window.recordIncidentTimelineEvent(alertId, `EDR Response: Proceso malicioso PID ${pid} terminado (TaskKill)`);
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+    showToast(`⚡ Proceso malicioso PID ${pid} terminado en el endpoint.`);
+  };
+
+  const prevOpenWsFull = window.openWorkspace;
+  if (typeof prevOpenWsFull === 'function') {
+    window.openWorkspace = function (id) {
+      prevOpenWsFull.apply(this, arguments);
+      const al = (state.alerts || []).find(a => a.id === id);
+      if (!al) return;
+
+      window.recordIncidentTimelineEvent(al.id, `Alerta ${al.id} (${al.severity}) asignada al analista`);
+
+      const summaryEl = document.getElementById('wsSummary');
+      const wsLeftCard = summaryEl ? summaryEl.parentElement : null;
+      if (!wsLeftCard) return;
+
+      // A. Barra visual de SLA en vivo
+      let slaBar = document.getElementById('wsVisualSlaMeter');
+      if (!slaBar) {
+        slaBar = document.createElement('div');
+        slaBar.id = 'wsVisualSlaMeter';
+        slaBar.style.cssText = 'margin-top:0.55rem; background:#050811; border:1px solid #334155; border-radius:7px; padding:0.5rem 0.65rem; font-size:0.76rem;';
+        wsLeftCard.appendChild(slaBar);
+      }
+      const slaMins = al.severity === 'Critical' ? 15 : (al.severity === 'High' ? 30 : 60);
+      slaBar.innerHTML = [
+        '<div style="display:flex; justify-content:space-between; margin-bottom:0.25rem;">',
+        `  <span style="color:#cbd5e1;">⏳ <strong>Compromiso SLA (${al.severity}):</strong> Tiempo máximo de contención: <strong>${slaMins} min</strong></span>`,
+        `  <span style="color:${al.severity === 'Critical' ? '#f87171' : '#4ade80'}; font-weight:700;">${al.severity === 'Critical' ? '🔥 Prioridad Máxima' : '🟢 En Ventana'}</span>`,
+        '</div>',
+        `<div style="height:6px; background:#1e293b; border-radius:99px; overflow:hidden;"><div style="height:100%; width:${al.severity === 'Critical' ? '85%' : '35%'}; background:${al.severity === 'Critical' ? '#ef4444' : '#22c55e'};"></div></div>`
+      ].join('');
+
+      // B. Árbol de Procesos EDR Interactivo
+      let edrWidget = document.getElementById('wsInteractiveEdrWidget');
+      if (!edrWidget) {
+        edrWidget = document.createElement('div');
+        edrWidget.id = 'wsInteractiveEdrWidget';
+        edrWidget.style.cssText = 'margin-top:0.55rem; background:#070c18; border:1px solid #0284c7; border-radius:7px; padding:0.55rem 0.65rem; font-size:0.76rem;';
+        wsLeftCard.appendChild(edrWidget);
+      }
+      const isMal = al.expectedVerdict === 'True Positive';
+      edrWidget.innerHTML = [
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem;">',
+        `  <strong style="color:#38bdf8;">🌳 Árbol de Procesos EDR (${al.host})</strong>`,
+        `  <button type="button" class="btn btn-sm btn-red" style="font-size:0.7rem; padding:0.15rem 0.45rem;" onclick="killEdrMaliciousProcess('${al.id}', 4812)">💀 Kill PID 4812</button>`,
+        '</div>',
+        '<div style="font-family:Consolas,monospace; font-size:0.73rem; color:#e2e8f0; line-height:1.45;">',
+        '  <div>└─ <code>services.exe</code> (PID 680)</div>',
+        `  <div style="padding-left:1.1rem;">└─ <code>${al.category === 'PHISHING' ? 'outlook.exe' : 'svchost.exe'}</code> (PID 2140)</div>`,
+        `  <div style="padding-left:2.2rem; color:${isMal ? '#fca5a5' : '#86efac'};">└─ <code>${isMal ? 'powershell.exe -nop -w hidden -enc ...' : 'backup_agent.exe --verify'}</code> (PID 4812) → <code>${al.dstIp}:443</code></div>`,
+        '</div>'
+      ].join('');
+
+      // C. Analizador Visual de Cabeceras .EML (si la alerta es de Phishing)
+      let emlWidget = document.getElementById('wsVisualEmlWidget');
+      if (al.category === 'PHISHING' || (al.name || '').toLowerCase().includes('phishing')) {
+        if (!emlWidget) {
+          emlWidget = document.createElement('div');
+          emlWidget.id = 'wsVisualEmlWidget';
+          emlWidget.style.cssText = 'margin-top:0.55rem; background:#070c18; border:1px solid #eab308; border-radius:7px; padding:0.55rem 0.65rem; font-size:0.75rem;';
+          wsLeftCard.appendChild(emlWidget);
+        }
+        emlWidget.innerHTML = [
+          '<strong style="color:#facc15; display:block; margin-bottom:0.3rem;">📧 Radiografía Visual de Cabeceras de Correo (.EML)</strong>',
+          '<div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.3rem;">',
+          `  <span class="badge ${isMal ? 'badge-tp' : 'badge-closed'}">SPF: ${isMal ? 'FAIL' : 'PASS'}</span>`,
+          `  <span class="badge ${isMal ? 'badge-tp' : 'badge-closed'}">DKIM: ${isMal ? 'NONE' : 'PASS'}</span>`,
+          `  <span class="badge ${isMal ? 'badge-tp' : 'badge-closed'}">DMARC: ${isMal ? 'FAIL (p=reject)' : 'PASS'}</span>`,
+          '</div>',
+          `<div style="font-family:Consolas,monospace; font-size:0.72rem; color:#cbd5e1;">From: soporte@${al.domain || 'empresa.example'} | Return-Path: ${isMal ? 'bounce@external-relay.net' : 'soporte@empresa.example'}</div>`
+        ].join('');
+      } else if (emlWidget) {
+        emlWidget.remove();
+      }
+
+      // D. Caja de Línea de Tiempo Forense
+      let tlBox = document.getElementById('wsTimelineBox');
+      if (!tlBox) {
+        tlBox = document.createElement('div');
+        tlBox.id = 'wsTimelineBox';
+        tlBox.style.cssText = 'margin-top:0.55rem; background:#070c18; border:1px solid #334155; border-radius:7px; padding:0.55rem 0.65rem;';
+        wsLeftCard.appendChild(tlBox);
+      }
+      renderLiveTimelineWidget(al.id);
+    };
+  }
+
+  // ==========================================================================
+  // 4. PAGOS REALES EN COP AL COMPLETAR CONTRATOS DE PENTESTING (+ XP)
+  // ==========================================================================
+  function getPentestCopPayout(offer) {
+    const lvl = offer.minLevel || 1;
+    return 1800000 + (lvl * 650000);
+  }
+
+  const prevSubmitPtFlagCop = window.submitPentestFlag;
+  if (typeof prevSubmitPtFlagCop === 'function') {
+    window.submitPentestFlag = function (offerId) {
+      const off = (state.pentestOffers || []).find(o => o.id === offerId);
+      const wasCompleted = off ? !!state.pentestCompletedIds[off.id] : true;
+
+      prevSubmitPtFlagCop.apply(this, arguments);
+
+      if (off && !wasCompleted && state.pentestCompletedIds[off.id]) {
+        state.socCareerV2 = state.socCareerV2 || { bankBalanceCop: 450000, salaryCop: 2300000 };
+        state.socCareerV2.bankBalanceCop = (state.socCareerV2.bankBalanceCop || 0) + payout;
+        saveState(`Honorarios Pentest cobrados: +${payout} COP`);
+
+        if (typeof updateCareerTopButton === 'function') updateCareerTopButton();
+        const formattedFee = typeof formatCop === 'function' ? formatCop(payout) : `$${payout.toLocaleString('es-CO')} COP`;
+        showToast(`💰 ¡Contrato pagado! +${formattedFee} abonados a tu saldo + ${off.rewardXp} XP.`);
+      }
+    };
+  }
+
+  const prevRenderPtCop = window.renderPentestHub;
+  if (typeof prevRenderPtCop === 'function') {
+    window.renderPentestHub = function () {
+      prevRenderPtCop.apply(this, arguments);
+      const view = document.getElementById('viewPentest');
+      if (!view) return;
+
+      view.querySelectorAll('.room-item').forEach((card, idx) => {
+        const off = state.pentestOffers[idx];
+        if (!off || card.innerHTML.includes('COP')) return;
+        const payout = getPentestCopPayout(off);
+        const formattedFee = typeof formatCop === 'function' ? formatCop(payout) : `$${payout.toLocaleString('es-CO')} COP`;
+        const titleEl = card.querySelector('.room-item-title');
+        if (titleEl) {
+          titleEl.innerHTML += ` <span style="color:#4ade80; font-size:0.75rem;">· ${formattedFee}</span>`;
+        }
+      });
+    };
+  }
+})();
+/* ============================================================================
+   FIX CYBERCHEF TAB + RESÚMENES AMPLIOS + TICKETS CONFUSOS DE CLIENTES/USUARIOS
+   ============================================================================ */
+(function initCyberChefFixAndRealisticConfusingAlerts() {
+  // 1. CORREGIR DEFINITIVAMENTE EL ERROR "reading 'name'" AL ABRIR CYBERCHEF
+  const baseSwitchTab = window.switchMultiConsoleTab;
+
+  window.switchMultiConsoleTab = function (prefix, tab) {
+    if (tab === 'chef') {
+      if (typeof injectCyberChefTabIntoDeck === 'function') {
+        injectCyberChefTabIntoDeck(prefix);
+      }
+
+      ['cli', 'ws', 'logs', 'py', 'chef'].forEach(t => {
+        const b = document.getElementById(`${prefix}_tab_${t}`);
+        if (b) b.className = (t === 'chef') ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+      });
+
+      const cliBox = document.getElementById(prefix === 'acad' ? 'labConsoleOutput' : 'siemConsoleOutput');
+      const cliInputRow = cliBox ? cliBox.parentElement.querySelector('.console-input-row') : null;
+      const cliQuick = document.getElementById(prefix === 'acad' ? 'labQuickCmds' : 'siemQuickCmds');
+
+      if (cliBox) cliBox.style.display = 'none';
+      if (cliInputRow) cliInputRow.style.display = 'none';
+      if (cliQuick) cliQuick.style.display = 'none';
+
+      ['ws', 'logs', 'py'].forEach(v => {
+        const el = document.getElementById(`${prefix}_view_${v}`);
+        if (el) el.style.display = 'none';
+      });
+
+      const chefView = document.getElementById(`${prefix}_view_chef`);
+      if (chefView) chefView.style.display = 'block';
+
+      const xrayEl = document.getElementById(prefix === 'acad' ? 'labXrayBox' : 'siemConsoleXrayBox');
+      if (xrayEl) {
+        xrayEl.innerHTML = [
+          '<div class="xray-console-header">',
+          '  <strong style="color:#fbbf24; font-size:0.84rem;">🩻 X-Ray Herramienta Activa — 🍳 CyberChef / Decode</strong>',
+          '  <span class="xray-cmd-badge">Decodificación &amp; Defang</span>',
+          '</div>',
+          '<div class="xray-step-grid">',
+          '  <div class="xray-step-item xray-step-what"><strong>1. 🔍 ¿Para qué sirve CyberChef?</strong><span>Permite decodificar cargas ocultas en Base64 (-enc), URLs (%20), Hexadecimal o ROT13, y neutralizar enlaces peligrosos (Defang) antes de reportarlos.</span></div>',
+          '  <div class="xray-step-item xray-step-watch"><strong>2. 🎯 ¿Cómo usarlo en este caso?</strong><span>Pulsa <strong>⚡ Traer Payload del Caso</strong> (o pega cualquier texto sospechoso) y luego haz clic en <strong>🔓 From Base64</strong> o <strong>🌐 URL Decode</strong>.</span></div>',
+          '  <div class="xray-step-item xray-step-next"><strong>3. ➡️ Siguiente paso:</strong><span>Copia el comando o URL decodificada a tu Cuaderno de Notas para respaldar tu veredicto.</span></div>',
+          '</div>'
+        ].join('\n');
+      }
+      return;
+    }
+
+    // Para las otras 4 pestañas, ocultar CyberChef y ejecutar flujo normal
+    const chefView = document.getElementById(`${prefix}_view_chef`);
+    const chefBtn = document.getElementById(`${prefix}_tab_chef`);
+    if (chefView) chefView.style.display = 'none';
+    if (chefBtn) chefBtn.className = 'btn btn-sm';
+
+    if (typeof baseSwitchTab === 'function') {
+      baseSwitchTab.apply(this, arguments);
+    }
+  };
+
+  // 2. POOL DE TICKETS CONFUSOS / AMBIGUOS DE CLIENTES Y RESÚMENES TÉCNICOS AMPLIOS
+  const CONFUSING_AND_DETAILED_SCENARIOS = [
+    // Caso Confuso 1: Parece ataque crítico por palabras del cliente, pero es Falso Positivo legítimo
+    {
+      isConfusing: true,
+      name: '[Ticket Usuario] "¡URGENTE! Me están hackeando el PC, sale una pantalla negra sola y todo va lentísimo"',
+      cat: 'EDR',
+      sev: 'High',
+      verdict: 'False Positive',
+      summary: 'Reporte de usuario en pánico: el colaborador indica que "se abrió una ventana negra de comandos sola y el equipo consume 95% de disco y red hacia una IP rara". Al revisar la telemetría cruda en consola y procesos, se observa que el proceso padre es CcmExec.exe (Microsoft Endpoint Configuration Manager) ejecutando el script firmado de inventario y parches nocturnos corporativos hacia el servidor WSUS interno.',
+      xray: 'TRAMPA DE ANÁLISIS (Ticket Confuso → False Positive): Aunque el usuario reporta "hackeo y pantalla negra", la evidencia técnica muestra que CcmExec.exe (agente oficial de TI) lanzó el script firmado de mantenimiento. No aísles el equipo; verifica firma/ruta y cierra con SOAR 5.'
+    },
+    // Caso Confuso 2: El cliente dice "todo bien, fui yo", pero en realidad le robaron la sesión (True Positive)
+    {
+      isConfusing: true,
+      name: '[Reporte Cliente] "Hola SOC, ignoren la alerta de correo, creo que yo mismo abrí un PDF de la DIAN hace rato"',
+      cat: 'PHISHING',
+      sev: 'Critical',
+      verdict: 'True Positive',
+      summary: 'El usuario solicita cerrar el incidente alegando que "solo abrió un documento tributario normal de la DIAN y todo funciona bien". Sin embargo, el análisis forense de red y procesos revela que el archivo tenía doble extensión (.pdf.exe), ejecutó PowerShell codificado en Base64 (-enc) descargando una segunda etapa desde un dominio recién registrado (SPF=fail, DMARC=fail) y estableció un túnel C2 saliente por HTTPS.',
+      xray: 'TRAMPA DE ANÁLISIS (Usuario engañado → True Positive Crítico): Nunca confíes únicamente en la versión del usuario cuando dice "fui yo". Decodifica el payload en CyberChef, confirma el C2 y contiene con SOAR 1 + SOAR 3.'
+    },
+    // Caso Confuso 3: Transferencia gigante de madrugada con nombre técnico confuso (False Positive)
+    {
+      isConfusing: true,
+      name: '[Alerta UEBA] Exfiltración masiva de 68.4 GB hacia nodo externo no catalogado (10.20.99.250)',
+      cat: 'SPLUNK_AUTH',
+      sev: 'Critical',
+      verdict: 'False Positive',
+      summary: 'El motor de anomalías disparó alerta crítica por transferencia sostenida de 68.4 GB desde el servidor de base de datos financiero entre las 01:30 y 02:45 AM. La descripción automática etiqueta el destino como "no catalogado", pero al inspeccionar el rango IP (10.20.99.250, red privada RFC1918) y los logs de auditoría se confirma que corresponde al nuevo servidor de réplica Veeam/Storage habilitado en la ventana de cambio CHG-9914.',
+      xray: 'TRAMPA DE ANÁLISIS (Falsa alarma crítica → False Positive): Revisa siempre el direccionamiento IP (10.20.x.x es red interna privada, no internet) y la cuenta de servicio antes de cortar el enlace productivo.'
+    },
+    // Caso Confuso 4: El cliente reporta "falla de internet/impresora", pero es Ransomware/SMB lateral (True Positive)
+    {
+      isConfusing: true,
+      name: '[Mesa Ayuda] "No me deja abrir mis archivos de Excel, salen con un nombre raro y la red compartida se cayó"',
+      cat: 'EDR',
+      sev: 'Critical',
+      verdict: 'True Positive',
+      summary: 'Ticket escalado desde soporte básico como "posible fallo de Office o permisos en carpeta compartida porque los documentos cambiaron de extensión y no abren". La telemetría Sysmon y de red evidencia ráfagas de modificación masiva de archivos, ejecución de vssadmin.exe delete shadows /all /quiet para borrar copias de seguridad y barrido lateral sobre recursos administrativos ADMIN$ en la subred.',
+      xray: 'TRAMPA DE ANÁLISIS (Incidente disfrazado de soporte técnico → True Positive Crítico): El cambio masivo de extensiones + borrado de Shadow Copies confirma inicio de Ransomware. Aísla de inmediato el host con SOAR 1 y escala a CSIRT con SOAR 4.'
+    },
+    // Caso Confuso 5: Alerta con lenguaje muy técnico y ambiguo de red
+    {
+      isConfusing: true,
+      name: '[NDR / Firewall] Tráfico UDP/53 de longitud variable hacia subdominios aleatorios (Posible fallo DNS o C2)',
+      cat: 'NETWORK_IDS',
+      sev: 'High',
+      verdict: 'True Positive',
+      summary: 'El sensor perimetral reporta comportamiento ambiguo en el puerto UDP/53: el equipo genera cientos de consultas DNS tipo TXT con subdominios alfanuméricos de 62 caracteres hacia un servidor autoritativo externo. A primera vista podría parecer telemetría de antivirus o balanceo CDN, pero al inspeccionar en Wireshark/CyberChef se observa que los subdominios contienen datos codificados en Base64/Hex saliendo periódicamente cada 12 segundos.',
+      xray: 'ANÁLISIS PROFUNDO (DNS Tunneling → True Positive): Un CDN legítimo usa registros A/AAAA/CNAME, nunca ráfagas periódicas de registros TXT largos codificados. Bloquea el dominio/IP con SOAR 2.'
+    }
+  ];
+
+  // Enriquecer el generador procedural de alertas para que todas tengan resúmenes amplios y ~40% sean casos confusos
+  const prevGenAlert = window.generateUniqueProceduralAlert;
+  window.generateUniqueProceduralAlert = function (forceCritical) {
+    // 40% de probabilidad de lanzar un ticket confuso/ambiguo que obligue a investigar a fondo
+    if (Math.random() < 0.40) {
+      const pool = forceCritical
+        ? CONFUSING_AND_DETAILED_SCENARIOS.filter(s => s.sev === 'Critical')
+        : CONFUSING_AND_DETAILED_SCENARIOS;
+      const chosen = pool[Math.floor(Math.random() * pool.length)] || CONFUSING_AND_DETAILED_SCENARIOS[0];
+
+      const hosts = ['WKS-FINANZAS-08', 'SRV-DB-PROD01', 'LAPTOP-GERENCIA-02', 'WKS-VENTAS-14', 'SRV-FILES-03'];
+      const users = ['m.gomez', 'c.rodriguez', 'a.castellanos', 'l.perez', 'j.mendoza'];
+      const host = hosts[Math.floor(Math.random() * hosts.length)];
+      const user = users[Math.floor(Math.random() * users.length)];
+      const intIp = `10.20.${10 + Math.floor(Math.random() * 30)}.${15 + Math.floor(Math.random() * 200)}`;
+      const extIp = chosen.verdict === 'False Positive'
+        ? `10.20.99.${100 + Math.floor(Math.random() * 140)}`
+        : `${185 + Math.floor(Math.random() * 40)}.${40 + Math.floor(Math.random() * 180)}.${10 + Math.floor(Math.random() * 200)}.${20 + Math.floor(Math.random() * 200)}`;
+
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+      return {
+        id: `ALT-${Math.floor(3000 + Math.random() * 6999)}`,
+        time: hhmm,
+        name: chosen.name,
+        category: chosen.cat,
+        severity: forceCritical ? 'Critical' : chosen.sev,
+        status: 'Awaiting action',
+        verdict: 'None',
+        expectedVerdict: chosen.verdict,
+        assignee: 'None',
+        host,
+        user,
+        srcIp: intIp,
+        dstIp: extIp,
+        domain: chosen.verdict === 'False Positive' ? 'infra-interna.corp.local' : 'sync-telemetry-cdn.example',
+        sha256: Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
+        slaSec: (forceCritical || chosen.sev === 'Critical') ? 900 : 1800,
+        summary: `🧩 [Caso de Análisis Detallado — ${host} / ${user}] ${chosen.summary}`,
+        xray: chosen.xray,
+        logs: [
+          `${hhmm}:04 [TICKET-CONTEXT] Origen="${chosen.name}" Host=${host} User=${user}`,
+          `${hhmm}:09 [TELEMETRY-DETAIL] SrcIP=${intIp} -> DstIP=${extIp} | Proceso=${chosen.verdict === 'False Positive' ? 'CcmExec.exe / VeeamAgent.exe (Signed)' : 'powershell.exe -nop -w hidden -enc aQBlAHgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA='}`,
+          `${hhmm}:15 [CORRELATION] Revisar coherencia entre el relato del usuario y los artefactos técnicos antes de aplicar SOAR.`
+        ]
+      };
+    }
+
+    // Para el resto de alertas normales, ampliar también su resumen técnico para que sea más rico y detallado
+    const al = typeof prevGenAlert === 'function' ? prevGenAlert.apply(this, arguments) : null;
+    if (al && al.summary && al.summary.length < 240) {
+      al.summary = `${al.summary} · Contexto ampliado: El sensor de seguridad correlacionó actividad en el activo ${al.host} bajo la sesión del usuario ${al.user} (${al.srcIp} → ${al.dstIp}). Verifica en consola los procesos activos, el tráfico en Wireshark, los registros en SIEM/Logs y decodifica cualquier carga sospechosa en CyberChef antes de ejecutar la acción SOAR.`;
+    }
+    return al;
+  };
+})();
+/* ============================================================================
+   UPGRADE PEDAGÓGICO: TARJETAS DETALLADAS + FEEDBACK EN CONSOLA + HERRAMIENTAS
+   ============================================================================ */
+(function initPedagogicalConsoleAndCardsUpgrade() {
+  // 1. AMPLIAR EXPLICACIÓN EN INDICADORES DE PELIGROSIDAD Y RADIOGRAFÍA .EML
+  const prevOpenWsPed = window.openWorkspace;
+  if (typeof prevOpenWsPed === 'function') {
+    window.openWorkspace = function (id) {
+      prevOpenWsPed.apply(this, arguments);
+      const al = (state.alerts || []).find(a => a.id === id);
+      if (!al) return;
+
+      const isMal = al.expectedVerdict === 'True Positive';
+
+      // A. Enriquecer "Indicadores de Peligrosidad & Contexto Técnico"
+      const dangerCard = document.getElementById('wsDangerIndicatorsCard');
+      if (dangerCard) {
+        const whyDanger = isMal
+          ? `La telemetría confirma actividad anómala originada en <code>${al.host}</code> bajo la cuenta <code>${al.user}</code> hacia el destino externo <code>${al.dstIp}</code> (${al.domain || 'IP directa'}). Sin contención oportuna, el atacante puede consolidar persistencia, robar credenciales o establecer control remoto (C2).`
+          : `Aunque el sensor disparó una alerta preventiva sobre <code>${al.host}</code>, el tráfico hacia <code>${al.dstIp}</code> (${al.domain || 'infraestructura interna/verificada'}) corresponde a operaciones legítimas del usuario o servicio <code>${al.user}</code> sin impacto malicioso.`;
+
+        const nextActionTip = isMal
+          ? 'Inspecciona los artefactos en la Consola Forense de abajo, valida la reputación externa en 🧰 Arsenal OSINT y contiene con el Playbook SOAR correspondiente.'
+          : 'Verifica la legitimidad en consola (firmas, cabeceras o IP interna) y cierra como False Positive (SOAR 5) o afina la regla en Tuning (SOAR 6).';
+
+        dangerCard.innerHTML += [
+          '<div style="margin-top:0.5rem; padding-top:0.45rem; border-top:1px solid rgba(148,163,184,0.25); display:flex; flex-direction:column; gap:0.3rem;">',
+          `  <div style="color:#e2e8f0; line-height:1.45;"><strong style="color:#38bdf8;">📖 ¿Qué significa este contexto?</strong> ${whyDanger}</div>`,
+          `  <div style="color:#fde68a; line-height:1.4;"><strong style="color:#f59e0b;">🧭 Guía rápida de investigación:</strong> ${nextActionTip}</div>`,
+          '</div>'
+        ].join('');
+      }
+
+      // B. Enriquecer "Radiografía Visual de Cabeceras de Correo (.EML)"
+      const emlWidget = document.getElementById('wsVisualEmlWidget');
+      if (emlWidget) {
+        const emlExplanation = isMal
+          ? [
+              '<strong>1. SPF: FAIL</strong> → El servidor que envió el correo NO está autorizado por el dominio oficial.',
+              '<strong>2. DKIM: NONE / FAIL</strong> → El mensaje no tiene firma criptográfica válida; pudo ser alterado o falsificado.',
+              '<strong>3. DMARC: FAIL (p=reject)</strong> → No hay alineación entre el remitente visible (<code>From</code>) y el servidor real (<code>Return-Path</code>). Además, fíjate en el dominio parecido (<em>typosquatting</em>).'
+            ].join('<br>')
+          : [
+              '<strong>1. SPF: PASS</strong> → La IP remitente está autorizada oficialmente por el dominio.',
+              '<strong>2. DKIM: PASS</strong> → Firma digital íntegra y verificada.',
+              '<strong>3. DMARC: PASS</strong> → Alineación completa entre <code>From</code> y <code>Return-Path</code>; correo auténtico.'
+            ].join('<br>');
+
+        emlWidget.innerHTML += [
+          '<div style="margin-top:0.45rem; padding-top:0.4rem; border-top:1px solid rgba(234,179,8,0.3); font-size:0.74rem; color:#fef08a; line-height:1.45;">',
+          `  <strong style="color:#facc15; display:block; margin-bottom:0.2rem;">📘 Lectura detallada para tu análisis e informe:</strong>`,
+          `  ${emlExplanation}`,
+          '</div>'
+        ].join('');
+      }
+    };
+  }
+
+  // 2. RETROALIMENTACIÓN PEDAGÓGICA DENTRO DE LA CONSOLA TRAS LANZAR CADA COMANDO
+  function getPlainConsoleFollowUp(cmdRaw, al) {
+    const low = (cmdRaw || '').toLowerCase().trim();
+    const { category, logFile, procFile } = typeof getAlertFiles === 'function'
+      ? getAlertFiles(al)
+      : { category: 'EDR', logFile: 'siem.log', procFile: 'artefacto.eml' };
+
+    if (low === 'ls' || low === 'ls -la') {
+      return {
+        meaning: `Listaste los archivos de evidencia capturados en el equipo (${logFile} y ${procFile}).`,
+        nextTool: `Usa ahora el comando: cat ${logFile} para leer los registros detallados del incidente.`
+      };
+    }
+    if (low.startsWith('cat ') || low.startsWith('grep')) {
+      const nextByCat = {
+        PHISHING: `eml-headers ${procFile} (para auditar SPF, DKIM y DMARC del correo)`,
+        NETWORK_IDS: `snort -r ${procFile} (para ver qué firma IDS disparó la alerta)`,
+        SPLUNK_AUTH: `splunk "index=security | stats count by src_ip" (para agrupar eventos)`,
+        EDR: `ps aux (para revisar los procesos vivos en memoria)`
+      };
+      return {
+        meaning: `Leíste el log técnico del evento y confirmaste la hora, el usuario (${al ? al.user : 'afectado'}) y la dirección remota (${al ? al.dstIp : 'externa'}).`,
+        nextTool: `Usa esta herramienta para el siguiente paso: ${nextByCat[category] || `whois ${al ? al.dstIp : '185.220.101.44'}`}`
+      };
+    }
+    if (low.startsWith('eml-headers')) {
+      return {
+        meaning: 'Inspeccionaste la autenticación del correo: revisa si SPF y DMARC dicen FAIL o PASS y si Return-Path coincide con From.',
+        nextTool: al && al.url
+          ? `Usa esta herramienta para el siguiente paso: urlscan ${al.url} (para analizar el enlace en sandbox)`
+          : `Usa esta herramienta para el siguiente paso: whois ${al ? al.domain : 'dominio.example'}`
+      };
+    }
+    if (low.startsWith('whois')) {
+      return {
+        meaning: 'Consultaste la titularidad, país y puntuación de abuso de la infraestructura remota.',
+        nextTool: al && al.url
+          ? `Usa esta herramienta para el siguiente paso: urlscan ${al.url}`
+          : 'Abre 🧰 Arsenal OSINT arriba si quieres contrastar en AbuseIPDB/VirusTotal, o baja a "🔎 Splunk SPL" para correlacionar.'
+      };
+    }
+    if (low.startsWith('urlscan')) {
+      return {
+        meaning: 'Detonaste la URL en entorno aislado verificando redirecciones, certificado TLS y detección maliciosa.',
+        nextTool: 'Baja ahora a la sección "🧰 Herramientas Complementarias & IOCs" y pulsa "Ejecutar SPL" en Splunk SPL.'
+      };
+    }
+    if (low.startsWith('ps')) {
+      return {
+        meaning: 'Revisaste la jerarquía de procesos activos buscando ejecuciones desde Temp/AppData o comandos ocultos.',
+        nextTool: 'Usa esta herramienta para el siguiente paso: netstat -ano (para ver conexiones de red abiertas por esos procesos).'
+      };
+    }
+    if (low.startsWith('netstat')) {
+      return {
+        meaning: 'Confirmaste los sockets TCP/UDP activos y qué PID está conectado hacia afuera.',
+        nextTool: `Usa esta herramienta para el siguiente paso: whois ${al ? al.dstIp : '185.220.101.44'}`
+      };
+    }
+    if (low.startsWith('snort')) {
+      return {
+        meaning: 'Evaluaste la captura de red contra reglas IDS identificando la firma y severidad del tráfico.',
+        nextTool: `Usa esta herramienta para el siguiente paso: tshark -r ${procFile} -Y "dns || http"`
+      };
+    }
+    if (low.startsWith('tshark')) {
+      return {
+        meaning: 'Inspeccionaste paquete por paquete el tráfico de red (DNS/HTTP) viendo la carga útil real.',
+        nextTool: `Usa esta herramienta para el siguiente paso: whois ${al ? al.dstIp : '185.220.101.44'}`
+      };
+    }
+
+    return {
+      meaning: 'Comando ejecutado correctamente sobre las evidencias del caso.',
+      nextTool: 'Revisa el panel X-Ray inferior o continúa con la siguiente herramienta iluminada del kit.'
+    };
+  }
+
+  const prevRunSiemPed = window.runSiemCommand;
+  if (typeof prevRunSiemPed === 'function') {
+    window.runSiemCommand = function () {
+      const inp = document.getElementById('siemConsoleInput');
+      const raw = (inp ? inp.value : '').trim();
+      prevRunSiemPed.apply(this, arguments);
+
+      if (!raw) return;
+      const out = document.getElementById('siemConsoleOutput');
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      if (!out) return;
+
+      const info = getPlainConsoleFollowUp(raw, al);
+      out.textContent += [
+        `┌─ 💡 EXPLICACIÓN SENCILLA DEL RESULTADO:`,
+        `│  • ${info.meaning}`,
+        `└─ ➡️ SIGUIENTE PASO: ${info.nextTool}\n`
+      ].join('\n');
+      out.scrollTop = out.scrollHeight;
+    };
+  }
+
+  // 3. EXPLICACIÓN DETALLADA EN "🧰 HERRAMIENTAS COMPLEMENTARIAS & IOCs"
+  function enhanceComplementaryToolsExplanation(al, activeSubTab) {
+    const suiteBox = document.getElementById('wsAdvancedForensicsSuite');
+    if (!suiteBox) return;
+
+    let guideCard = document.getElementById('advComplementaryBeginnerGuide');
+    if (!guideCard) {
+      guideCard = document.createElement('div');
+      guideCard.id = 'advComplementaryBeginnerGuide';
+      guideCard.style.cssText = 'background:#07101f; border:1px solid #0284c7; border-left:4px solid #38bdf8; border-radius:7px; padding:0.55rem 0.7rem; margin-bottom:0.6rem; font-size:0.77rem; color:#e2e8f0; line-height:1.45;';
+      const toolBox = suiteBox.querySelector('.ca-tool-box');
+      if (toolBox) {
+        const iocRes = document.getElementById('advIocResult');
+        if (iocRes) toolBox.insertBefore(guideCard, iocRes);
+      }
+    }
+
+    const host = al ? al.host : 'el equipo afectado';
+    const tabGuides = {
+      splunk: {
+        title: '🔎 ¿Qué estás viendo en Splunk SPL? (Buscador de Logs)',
+        desc: `Aquí consultas todos los eventos históricos del SIEM mediante tuberías (<code>|</code>). La consulta actual (<code>search * | stats count by severity</code>) agrupa y cuenta cuántas alertas existen por nivel de gravedad (High, Critical, Low, Medium) para saber si hay una ráfaga activa.`,
+        howToUse: `1. Pulsa el botón azul <strong>"Ejecutar SPL"</strong> de la derecha para validar esta búsqueda.<br>2. También puedes escribir <code>search host=${host}</code> para ver solo los eventos de este equipo.<br>3. Al ejecutarlo, se desbloqueará automáticamente la pestaña <strong>🦈 Wireshark PCAP</strong>.`
+      },
+      wireshark: {
+        title: '🦈 ¿Qué estás viendo en Wireshark PCAP? (Analizador de Paquetes)',
+        desc: 'Muestra las tramas de red capturadas en 3 vistas: arriba la lista de paquetes (Origen → Destino y protocolo), abajo a la izquierda la disección por capas y a la derecha los datos crudos en Hexadecimal/ASCII.',
+        howToUse: '1. Haz clic sobre cualquiera de las filas de la tabla de paquetes de arriba.<br>2. Revisa en el panel inferior qué información viaja dentro del paquete.<br>3. Al inspeccionar un paquete, se desbloqueará el botón <strong>🎯 Extraer IOCs</strong>.'
+      },
+      rules: {
+        title: '🔗 ¿Qué estás viendo en Correlación & Auto-SOAR?',
+        desc: 'Aquí configuras reglas automáticas: si un mismo patrón (ej. <code>lsass|4688|beacon</code>) se repite varias veces, el motor puede disparar un bloqueo automático en el Firewall sin esperar intervención manual.',
+        howToUse: 'Puedes activar o desactivar <strong>Auto-SOAR</strong> o añadir una regla personalizada con nombre, patrón y umbral.'
+      }
+    };
+
+    const g = tabGuides[activeSubTab] || tabGuides.splunk;
+    guideCard.innerHTML = [
+      `<strong style="color:#38bdf8; display:block; margin-bottom:0.2rem;">${g.title}</strong>`,
+      `<div style="color:#cbd5e1; margin-bottom:0.3rem;">${g.desc}</div>`,
+      `<div style="color:#fde68a; background:rgba(245,158,11,0.08); padding:0.35rem 0.5rem; border-radius:5px;"><strong>👣 Paso a paso aquí:</strong><br>${g.howToUse}</div>`
+    ].join('');
+  }
+
+  const prevRenderAdvPed = window.renderAdvancedForensicsSuite;
+  if (typeof prevRenderAdvPed === 'function') {
+    window.renderAdvancedForensicsSuite = function (al) {
+      prevRenderAdvPed.apply(this, arguments);
+      enhanceComplementaryToolsExplanation(al, 'splunk');
+    };
+  }
+
+  const prevSwitchSubPed = window.switchForensicsSubTab;
+  if (typeof prevSwitchSubPed === 'function') {
+    window.switchForensicsSubTab = function (alertId, tabName) {
+      prevSwitchSubPed.apply(this, arguments);
+      const al = (state.alerts || []).find(a => a.id === alertId);
+      enhanceComplementaryToolsExplanation(al, tabName);
+    };
+  }
+})();
+/* ============================================================================
+   MEJORA: INDICAR NOMBRE EXACTO DE HERRAMIENTA, PESTAÑA Y BOTÓN EN CADA PASO
+   ============================================================================ */
+(function upgradePreciseToolInstructionsInConsole() {
+  function getExactToolGuidance(cmdRaw, al) {
+    const low = (cmdRaw || '').toLowerCase().trim();
+    const { category, logFile, procFile } = typeof getAlertFiles === 'function'
+      ? getAlertFiles(al)
+      : { category: 'EDR', logFile: 'siem.log', procFile: 'artefacto.eml' };
+
+    if (low === 'ls' || low === 'ls -la') {
+      return {
+        meaning: `Listaste los archivos de evidencia capturados en el equipo (${logFile} y ${procFile}).`,
+        toolName: 'Visor de Logs en Terminal / CLI (comando cat)',
+        where: `Haz clic abajo en el botón "🔒 2. cat ${logFile}" o escríbelo en esta terminal.`
+      };
+    }
+    if (low.startsWith('cat ') || low.startsWith('grep')) {
+      const mapByCat = {
+        PHISHING: {
+          toolName: 'Analizador de Cabeceras de Correo (eml-headers)',
+          where: `Haz clic abajo en el botón "🔒 3. 📧 eml-headers" (o escribe: eml-headers ${procFile}) para auditar SPF, DKIM y DMARC.`
+        },
+        NETWORK_IDS: {
+          toolName: 'Motor IDS Snort en Terminal / CLI',
+          where: `Haz clic abajo en el botón "🔒 3. snort" (o escribe: snort -r ${procFile}) para ver qué firma de red disparó la alerta.`
+        },
+        SPLUNK_AUTH: {
+          toolName: 'Buscador SIEM Splunk en Terminal / CLI',
+          where: `Haz clic abajo en el botón "🔒 3. splunk" (o escribe: splunk "index=security | stats count by src_ip") para agrupar intentos por IP.`
+        },
+        EDR: {
+          toolName: 'Inspector de Procesos del Sistema (ps aux)',
+          where: `Haz clic abajo en el botón "🔒 3. ps aux" para ver los procesos activos en memoria y detectar rutas sospechosas.`
+        }
+      };
+      const picked = mapByCat[category] || {
+        toolName: 'Consulta WHOIS & Reputación IP',
+        where: `Escribe: whois ${al ? al.dstIp : '185.220.101.44'} en esta terminal.`
+      };
+      return {
+        meaning: `Leíste el log técnico del evento y confirmaste la hora, el usuario (${al ? al.user : 'afectado'}) y la dirección remota (${al ? al.dstIp : 'externa'}).`,
+        toolName: picked.toolName,
+        where: picked.where
+      };
+    }
+    if (low.startsWith('eml-headers')) {
+      return {
+        meaning: 'Auditaste las cabeceras del correo (.EML) verificando SPF, DKIM, DMARC y Return-Path.',
+        toolName: 'Consulta WHOIS + Sandbox URLScan / Arsenal OSINT',
+        where: `Haz clic abajo en el botón "🔒 4. 🔍 whois ${al ? al.domain : 'dominio'}" y luego abre arriba "🧰 Arsenal OSINT" para validarlo en VirusTotal o URLScan.io.`
+      };
+    }
+    if (low.startsWith('whois')) {
+      return {
+        meaning: 'Consultaste la titularidad, antigüedad y reputación externa del dominio o IP.',
+        toolName: al && al.url
+          ? 'Sandbox de Enlaces (urlscan) y 🍳 CyberChef / Decode'
+          : '🔎 Splunk SPL (en Herramientas Complementarias abajo)',
+        where: al && al.url
+          ? `Escribe: urlscan ${al.url} en esta terminal, o abre la pestaña "🍳 CyberChef / Decode" arriba si la URL tiene parámetros codificados.`
+          : 'Baja a la sección "🧰 Herramientas Complementarias & IOCs" y pulsa el botón azul "Ejecutar SPL".'
+      };
+    }
+    if (low.startsWith('urlscan')) {
+      return {
+        meaning: 'Analizaste el enlace en un navegador aislado verificando redirecciones y credenciales falsas.',
+        toolName: '🔎 Splunk SPL + 🦈 Wireshark PCAP (Herramientas Complementarias)',
+        where: 'Baja a la sección "🧰 Herramientas Complementarias & IOCs" y pulsa "Ejecutar SPL" para correlacionar eventos y desbloquear Wireshark.'
+      };
+    }
+    if (low.startsWith('ps')) {
+      return {
+        meaning: 'Revisaste la lista de procesos vivos en memoria.',
+        toolName: 'Monitor de Conexiones de Red (netstat -ano)',
+        where: 'Haz clic abajo en el botón "🔒 4. netstat -ano" para ver qué PID tiene conexiones abiertas hacia Internet.'
+      };
+    }
+    if (low.startsWith('netstat')) {
+      return {
+        meaning: 'Confirmaste los puertos y conexiones TCP/UDP activas del endpoint.',
+        toolName: 'Consulta WHOIS + 🧰 Arsenal OSINT (AbuseIPDB / GreyNoise)',
+        where: `Escribe: whois ${al ? al.dstIp : '185.220.101.44'} en esta terminal y contrasta la IP en "🧰 Arsenal OSINT".`
+      };
+    }
+
+    return {
+      meaning: 'Comando ejecutado correctamente sobre las evidencias del caso.',
+      toolName: '🍳 CyberChef / Decode o 🔎 Splunk SPL',
+      where: 'Usa la pestaña "🍳 CyberChef / Decode" si hay texto codificado, o baja a "🔎 Splunk SPL" para correlacionar logs.'
+    };
+  }
+
+  // Reemplazar la última impresión de retroalimentación para mostrar Herramienta + Dónde hacer clic
+  const prevRun = window.runSiemCommand;
+  if (typeof prevRun === 'function') {
+    window.runSiemCommand = function () {
+      const inp = document.getElementById('siemConsoleInput');
+      const raw = (inp ? inp.value : '').trim();
+      prevRun.apply(this, arguments);
+
+      if (!raw) return;
+      const out = document.getElementById('siemConsoleOutput');
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      if (!out) return;
+
+      // Limpiar el bloque genérico anterior si fue insertado
+      out.textContent = out.textContent.replace(/┌─ 💡 EXPLICACIÓN SENCILLA DEL RESULTADO:[\s\S]*?└─ ➡️ SIGUIENTE PASO:.*\n/g, '');
+
+      const guide = getExactToolGuidance(raw, al);
+      out.textContent += [
+        `┌─ 💡 QUÉ ACABAS DE DESCUBRIR:`,
+        `│  • ${guide.meaning}`,
+        `│  🛠️ HERRAMIENTA A USAR AHORA: ${guide.toolName}`,
+        `└─ 👉 DÓNDE HACER CLIC: ${guide.where}\n`
+      ].join('\n');
+      out.scrollTop = out.scrollHeight;
+    };
+  }
+})();
+/* ============================================================================
+   FIX FINAL: PAYLOAD EXACTO EN CONSOLA + BOTÓN EXTRAER IOCS + SPL DINÁMICO REAL
+   ============================================================================ */
+(function initExactPayloadIocButtonAndDynamicSpl() {
+  // 1. EXTRAER AUTOMÁTICAMENTE EL FRAGMENTO CODIFICADO O SOSPECHOSO DE LA ALERTA ACTIVA
+  function detectCaseEncodedArtifact(al) {
+    if (!al) return null;
+    const blob = `${al.name || ''} ${al.summary || ''} ${(al.logs || []).join(' ')} ${al.domain || ''} ${al.url || ''}`;
+
+    // A. Buscar Base64 tras -enc / -encodedcommand
+    const b64Match = blob.match(/(?:-enc|-encodedcommand)\s+([A-Za-z0-9+/=]{12,})/i);
+    if (b64Match) {
+      return {
+        type: 'Base64 (PowerShell -enc)',
+        sample: b64Match[1],
+        recipe: '🔓 From Base64'
+      };
+    }
+
+    // B. Detectar DNS Tunneling (subdominio largo de alta entropía)
+    if (blob.toLowerCase().includes('dns tunneling') || blob.toLowerCase().includes('high-entropy')) {
+      const subSample = `a8f92c1d7e4b9031f2a6c8e1d9b04721.${al.domain || 'c2-tunnel.example'}`;
+      return {
+        type: 'Subdominio DNS de Alta Entropía (Hex/Base64)',
+        sample: subSample,
+        recipe: '🔢 From Hex o 🔓 From Base64'
+      };
+    }
+
+    // C. Detectar URL codificada (%20, %2F, etc.)
+    const urlEncMatch = blob.match(/(https?:\/\/[^\s"'<>]+%[0-9A-Fa-f]{2}[^\s"'<>]*)/);
+    if (urlEncMatch) {
+      return {
+        type: 'URL Codificada (Percent-Encoding)',
+        sample: urlEncMatch[1],
+        recipe: '🌐 URL Decode'
+      };
+    }
+
+    return null;
+  }
+
+  // Mejorar la guía de consola para snort, tshark y mostrar el texto exacto a analizar
+  const prevRunConsoleExact = window.runSiemCommand;
+  if (typeof prevRunConsoleExact === 'function') {
+    window.runSiemCommand = function () {
+      const inp = document.getElementById('siemConsoleInput');
+      const raw = (inp ? inp.value : '').trim();
+      prevRunConsoleExact.apply(this, arguments);
+
+      if (!raw) return;
+      const out = document.getElementById('siemConsoleOutput');
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      if (!out) return;
+
+      const low = raw.toLowerCase();
+      const { procFile } = typeof getAlertFiles === 'function'
+        ? getAlertFiles(al)
+        : { procFile: 'captura.pcap' };
+
+      const encoded = detectCaseEncodedArtifact(al);
+      let customGuide = null;
+
+      if (low.startsWith('snort')) {
+        customGuide = {
+          meaning: `Identificaste la firma IDS de red (${al ? al.name : 'tráfico anómalo'}) entre ${al ? al.srcIp : '10.20.x.x'} y ${al ? al.dstIp : 'IP externa'}.`,
+          toolName: encoded ? `Wireshark CLI (tshark) + 🍳 CyberChef / Decode` : `Wireshark CLI (tshark) + WHOIS`,
+          where: `1) Haz clic abajo en el botón "🔒 4. 🔍 tshark (Wireshark)" (o escribe: tshark -r ${procFile} -Y "dns || http") para ver el contenido del paquete.`,
+          artifactText: encoded
+            ? `Texto sospechoso detectado en el caso (${encoded.type}): "${encoded.sample}" → Cópialo o pulsa "⚡ Traer Payload del Caso" en la pestaña "🍳 CyberChef / Decode" y usa "${encoded.recipe}".`
+            : `No hay texto cifrado oculto; tras ejecutar tshark, consulta la IP ${al ? al.dstIp : 'remota'} con: whois ${al ? al.dstIp : '45.95.147.201'}`
+        };
+      } else if (low.startsWith('tshark')) {
+        customGuide = {
+          meaning: 'Inspeccionaste la carga útil (payload) de los paquetes de red capturados en la interfaz.',
+          toolName: encoded ? '🍳 CyberChef / Decode (Pestaña superior 4)' : 'Consulta WHOIS + 🔎 Splunk SPL',
+          where: encoded
+            ? 'Haz clic arriba en la pestaña "🍳 CyberChef / Decode", pulsa "⚡ Traer Payload del Caso" y luego el botón de decodificación.'
+            : `Escribe: whois ${al ? al.dstIp : '45.95.147.201'} en esta terminal y luego baja a "🔎 Splunk SPL".`,
+          artifactText: encoded
+            ? `Texto exacto a decodificar (${encoded.type}): "${encoded.sample}" (Usa "${encoded.recipe}").`
+            : `Indicador de red listo para correlacionar en Splunk SPL: dst_ip=${al ? al.dstIp : '45.95.147.201'}`
+        };
+      } else if (encoded && (low.startsWith('cat') || low.startsWith('ps'))) {
+        customGuide = {
+          meaning: 'Se detectó una cadena ofuscada/codificada dentro de la evidencia del incidente.',
+          toolName: '🍳 CyberChef / Decode',
+          where: 'Haz clic arriba en la pestaña "🍳 CyberChef / Decode" y pulsa "⚡ Traer Payload del Caso".',
+          artifactText: `Texto exacto a analizar (${encoded.type}): "${encoded.sample}" → Aplica "${encoded.recipe}".`
+        };
+      }
+
+      if (customGuide) {
+        out.textContent = out.textContent.replace(/┌─ 💡 QUÉ ACABAS DE DESCUBRIR:[\s\S]*?└─ 👉 DÓNDE HACER CLIC:.*\n/g, '');
+        out.textContent += [
+          `┌─ 💡 QUÉ ACABAS DE DESCUBRIR:`,
+          `│  • ${customGuide.meaning}`,
+          `│  🔎 QUÉ ANALIZAR: ${customGuide.artifactText}`,
+          `│  🛠️ HERRAMIENTA A USAR AHORA: ${customGuide.toolName}`,
+          `└─ 👉 DÓNDE HACER CLIC: ${customGuide.where}\n`
+        ].join('\n');
+        out.scrollTop = out.scrollHeight;
+      }
+    };
+  }
+
+  // Asegurar que loadActivePayloadIntoCyberChef cargue también subdominios DNS Tunneling
+  const prevLoadChef = window.loadActivePayloadIntoCyberChef;
+  window.loadActivePayloadIntoCyberChef = function (prefix) {
+    if (prefix === 'siem') {
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      const art = detectCaseEncodedArtifact(al);
+      const inp = document.getElementById('siem_chefInput');
+      if (art && inp) {
+        inp.value = art.sample;
+        showToast(`⚡ ${art.type} cargado en CyberChef.`);
+        return;
+      }
+    }
+    if (typeof prevLoadChef === 'function') prevLoadChef.apply(this, arguments);
+  };
+
+  // 2. BOTÓN VISIBLE "🎯 EXTRAER IOCs DEL CASO" Y EXTRACCIÓN REAL CON EXPLICACIÓN
+  window.extractActiveCaseIocsNow = function () {
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    const box = document.getElementById('advIocResult');
+    if (!al || !box) return;
+
+    const isMal = al.expectedVerdict === 'True Positive';
+    const defangedDomain = (al.domain || 'N/A').replace(/\./g, '[.]');
+    const defangedDst = (al.dstIp || 'N/A').replace(/\./g, '[.]');
+
+    box.innerHTML = [
+      '<div style="background:#050b16; border:1px solid #22c55e; border-radius:7px; padding:0.6rem 0.75rem; font-size:0.76rem; color:#e2e8f0;">',
+      '  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; margin-bottom:0.4rem;">',
+      `    <strong style="color:#4ade80;">✅ IOCs Extraídos y Neutralizados (Defang) — Caso ${al.id}</strong>`,
+      `    <button type="button" class="btn btn-sm btn-amber" onclick="copyExtractedIocsToPad('${al.id}')">🗒️ Guardar IOCs en Notas</button>`,
+      '  </div>',
+      '  <div style="font-family:Consolas,monospace; font-size:0.74rem; line-height:1.55; color:#bae6fd;">',
+      `    <div>• <strong>Host Afectado:</strong> ${al.host} (Usuario: ${al.user})</div>`,
+      `    <div>• <strong>IP Origen (Interna):</strong> ${al.srcIp}</div>`,
+      `    <div>• <strong>IP Destino (Externa):</strong> ${defangedDst} <span style="color:${isMal ? '#f87171' : '#86efac'};">(${isMal ? 'Sospechosa / Maliciosa' : 'Infraestructura Legítima/Interna'})</span></div>`,
+      `    <div>• <strong>Dominio Asociado:</strong> ${defangedDomain}</div>`,
+      `    <div>• <strong>Hash SHA-256:</strong> ${al.sha256 || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}</div>`,
+      '  </div>',
+      '</div>'
+    ].join('');
+
+    if (typeof window.recordIncidentTimelineEvent === 'function') {
+      window.recordIncidentTimelineEvent(al.id, `IOCs extraídos y neutralizados (${al.dstIp} / ${al.domain || 'sin dominio'})`);
+    }
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+    showToast('🎯 IOCs extraídos correctamente del caso activo.');
+  };
+
+  window.copyExtractedIocsToPad = function (alertId) {
+    const al = (state.alerts || []).find(a => a.id === alertId);
+    if (!al) return;
+    state.fieldEvidencePad = state.fieldEvidencePad || { iocs: '', cmds: '', notes: '' };
+    const line = `[${al.id}] Host: ${al.host} | Src: ${al.srcIp} | Dst: ${(al.dstIp || '').replace(/\./g, '[.]')} | Dom: ${(al.domain || '').replace(/\./g, '[.]')}`;
+    if (!state.fieldEvidencePad.iocs.includes(al.id)) {
+      state.fieldEvidencePad.iocs = `${state.fieldEvidencePad.iocs ? state.fieldEvidencePad.iocs + '\n' : ''}${line}`;
+    }
+    saveState('IOCs guardados en cuaderno');
+    if (typeof toggleTacticalNotepad === 'function') toggleTacticalNotepad(true);
+    showToast('🗒️ IOCs guardados en tu Cuaderno de Notas.');
+  };
+
+  function ensureExtractIocButtonVisible() {
+    const box = document.getElementById('advIocResult');
+    if (!box || box.querySelector('#btnDirectExtractIocs')) return;
+    box.style.display = 'flex';
+    box.style.justifyContent = 'space-between';
+    box.style.alignItems = 'center';
+    box.style.flexWrap = 'wrap';
+    box.style.gap = '0.5rem';
+    box.innerHTML = [
+      '<span>Pulsa <strong>"🎯 Extraer IOCs"</strong> para aislar automáticamente IPs, dominios y hashes de esta alerta.</span>',
+      '<button type="button" id="btnDirectExtractIocs" class="btn btn-sm btn-green" onclick="extractActiveCaseIocsNow()">🎯 Extraer IOCs del Caso</button>'
+    ].join('');
+  }
+
+  // 3. HACER QUE "EJECUTAR SPL" MUESTRE RESULTADOS DINÁMICOS SEGÚN LA SEVERIDAD Y ALERTA ACTIVA
+  window.runDynamicSplQuery = function () {
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    const inp = document.getElementById('advSplInput');
+    const out = document.getElementById('advSplOutput');
+    if (!out) return;
+    const query = (inp && inp.value.trim()) ? inp.value.trim() : 'search * | stats count by severity';
+    const sev = al ? al.severity : 'Medium';
+    const host = al ? al.host : 'WKS-01';
+    const user = al ? al.user : 'analista';
+    const srcIp = al ? al.srcIp : '10.20.10.15';
+    const dstIp = al ? al.dstIp : '185.220.101.44';
+    const isMal = al ? (al.expectedVerdict === 'True Positive') : false;
+
+    // Conteo dinámico real basado en las alertas cargadas en el SIEM + contexto del caso activo
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+    (state.alerts || []).forEach(a => {
+      if (counts[a.severity] !== undefined) counts[a.severity]++;
+    });
+    if (counts[sev] === 0) counts[sev] = 1;
+
+    let reportLines = [
+      `SPL > ${query}`,
+      `Caso Activo: ${al ? al.id : 'N/A'} | Severidad: ${sev.toUpperCase()} | Host: ${host} | Usuario: ${user}`,
+      '-----------------------------------------------------------------------'
+    ];
+
+    if (query.toLowerCase().includes('stats count by severity')) {
+      reportLines.push('severity      | count | estado_operativo');
+      reportLines.push('--------------|-------|------------------------------------------------');
+      reportLines.push(`Critical      | ${String(counts.Critical).padEnd(5)} | ${sev === 'Critical' ? '<<< CASO ACTUAL (SLA 15 min · Prioridad Máxima)' : 'En cola / monitoreo'}`);
+      reportLines.push(`High          | ${String(counts.High).padEnd(5)} | ${sev === 'High' ? '<<< CASO ACTUAL (SLA 30 min · Investigación Alta)' : 'En cola / monitoreo'}`);
+      reportLines.push(`Medium        | ${String(counts.Medium).padEnd(5)} | ${sev === 'Medium' ? '<<< CASO ACTUAL (SLA 60 min · Revisión Estándar)' : 'En cola / monitoreo'}`);
+      reportLines.push(`Low           | ${String(counts.Low).padEnd(5)} | ${sev === 'Low' ? '<<< CASO ACTUAL (Informativa / Baja prioridad)' : 'En cola / monitoreo'}`);
+    } else {
+      reportLines.push('_time               | host            | src_ip        | dst_ip          | action');
+      reportLines.push('--------------------|-----------------|---------------|-----------------|------------------');
+      reportLines.push(`${al ? al.time : '08:15'}:02            | ${host.padEnd(15)} | ${srcIp.padEnd(13)} | ${dstIp.padEnd(15)} | ${isMal ? 'ALERT_TRIGGERED' : 'ALLOWED_NORMAL'}`);
+      reportLines.push(`${al ? al.time : '08:15'}:09            | ${host.padEnd(15)} | ${srcIp.padEnd(13)} | ${dstIp.padEnd(15)} | ${sev === 'Critical' ? 'BURST_ANOMALY' : 'SINGLE_EVENT'}`);
+    }
+
+    reportLines.push('-----------------------------------------------------------------------');
+    if (sev === 'Critical') {
+      reportLines.push(`🚨 INTERPRETACIÓN SPL (CRITICAL): Se detecta actividad crítica vinculada a ${host} (${srcIp} -> ${dstIp}). Requiere validación inmediata en Wireshark PCAP y contención SOAR.`);
+    } else if (sev === 'High') {
+      reportLines.push(`⚠️ INTERPRETACIÓN SPL (HIGH): Eventos de riesgo elevado en ${host} bajo la sesión de ${user}. Verifica si el destino ${dstIp} es legítimo antes de bloquear.`);
+    } else if (sev === 'Medium') {
+      reportLines.push(`🟡 INTERPRETACIÓN SPL (MEDIUM): Actividad moderada en ${host}. Correlaciona con horarios laborales de ${user} para descartar falso positivo.`);
+    } else {
+      reportLines.push(`🟢 INTERPRETACIÓN SPL (LOW): Evento aislado de baja severidad en ${host} (${srcIp} -> ${dstIp}). Sin ráfagas ni propagación lateral detectada.`);
+    }
+
+    out.textContent = reportLines.join('\n');
+
+    // Desbloquear pestaña Wireshark PCAP si estaba bloqueada
+    const wsBtn = document.getElementById('advTabWiresharkBtn');
+    if (wsBtn) {
+      wsBtn.disabled = false;
+      wsBtn.style.opacity = '1';
+      wsBtn.innerHTML = '🦈 Wireshark PCAP (Desbloqueado)';
+    }
+
+    if (al && typeof window.recordIncidentTimelineEvent === 'function') {
+      window.recordIncidentTimelineEvent(al.id, `Consulta Splunk SPL ejecutada (${sev}: ${query})`);
+    }
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+  };
+
+  // Enlazar automáticamente el botón "Ejecutar SPL" y el botón "🎯 Extraer IOCs" cada vez que se abra un caso
+  const prevRenderAdvDynamic = window.renderAdvancedForensicsSuite;
+  if (typeof prevRenderAdvDynamic === 'function') {
+    window.renderAdvancedForensicsSuite = function (al) {
+      prevRenderAdvDynamic.apply(this, arguments);
+      ensureExtractIocButtonVisible();
+
+      const splBtn = Array.from(document.querySelectorAll('#wsAdvancedForensicsSuite button'))
+        .find(b => b.textContent.includes('Ejecutar SPL'));
+      if (splBtn) {
+        splBtn.onclick = () => window.runDynamicSplQuery();
+      }
+      // Ejecutar automáticamente una primera lectura contextualizada al abrir el caso
+      window.runDynamicSplQuery();
+    };
+  }
+})();
+/* ============================================================================
+   FIX DEFINITIVO: SPL EXPLICADO Y DINÁMICO + BOTÓN EXTRAER IOCs SIEMPRE VISIBLE
+   ============================================================================ */
+(function forceExplainedSplAndVisibleIocExtractor() {
+  // 1. Función maestra que genera el SPL dinámico y muy bien explicado según la alerta activa
+  window.runAdvSplQuery = function () {
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    const inp = document.getElementById('advSplInput');
+    const out = document.getElementById('advSplOutput');
+    if (!out) return;
+
+    const query = (inp && inp.value.trim()) ? inp.value.trim() : 'search * | stats count by severity';
+    const sev = al ? al.severity : 'Medium';
+    const host = al ? al.host : 'WKS-01';
+    const user = al ? al.user : 'analista';
+    const srcIp = al ? al.srcIp : '10.20.10.15';
+    const dstIp = al ? al.dstIp : '185.220.101.44';
+    const domain = al ? (al.domain || 'N/A') : 'N/A';
+    const isMal = al ? (al.expectedVerdict === 'True Positive') : false;
+
+    const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 };
+    (state.alerts || []).forEach(a => {
+      if (counts[a.severity] !== undefined) counts[a.severity]++;
+    });
+    if (counts[sev] === 0) counts[sev] = 1;
+
+    const lines = [
+      `🔎 CONSULTA EJECUTADA: ${query}`,
+      `📌 CASO EN ANÁLISIS: ${al ? al.id : 'N/A'} | Severidad: ${sev.toUpperCase()} | Equipo: ${host} | Usuario: ${user}`,
+      `================================================================================`
+    ];
+
+    if (query.toLowerCase().includes('stats count by severity')) {
+      lines.push(`severity      | count | significado_operativo_en_tu_cola`);
+      lines.push(`--------------|-------|---------------------------------------------------------`);
+      lines.push(`Critical      | ${String(counts.Critical).padEnd(5)} | ${sev === 'Critical' ? '👈 ESTÁS AQUÍ (SLA 15 min · Riesgo crítico inmediato)' : 'Requiere contención urgente si existen casos'}`);
+      lines.push(`High          | ${String(counts.High).padEnd(5)} | ${sev === 'High' ? '👈 ESTÁS AQUÍ (SLA 30 min · Investigación prioritaria)' : 'Riesgo elevado · Validar procesos y red'}`);
+      lines.push(`Medium        | ${String(counts.Medium).padEnd(5)} | ${sev === 'Medium' ? '👈 ESTÁS AQUÍ (SLA 60 min · Revisión estándar)' : 'Anomalía moderada · Descartar falso positivo'}`);
+      lines.push(`Low           | ${String(counts.Low).padEnd(5)} | ${sev === 'Low' ? '👈 ESTÁS AQUÍ (Informativa · Baja prioridad)' : 'Evento rutinario o informativo'}`);
+    } else {
+      lines.push(`_time    | host            | user         | src_ip        | dst_ip          | resultado`);
+      lines.push(`---------|-----------------|--------------|---------------|-----------------|------------------`);
+      lines.push(`${al ? al.time : '08:15'}:02 | ${host.padEnd(15)} | ${user.padEnd(12)} | ${srcIp.padEnd(13)} | ${dstIp.padEnd(15)} | ${isMal ? '⚠️ ANOMALÍA_ACTIVA' : '✅ TRÁFICO_NORMAL'}`);
+      lines.push(`${al ? al.time : '08:15'}:08 | ${host.padEnd(15)} | ${user.padEnd(12)} | ${srcIp.padEnd(13)} | ${dstIp.padEnd(15)} | ${sev === 'Critical' ? '🔥 RÁFAGA_CRÍTICA' : 'ℹ️ EVENTO_ÚNICO'}`);
+    }
+
+    lines.push(`================================================================================`);
+    lines.push(`📖 EXPLICACIÓN SENCILLA DE ESTOS RESULTADOS:`);
+    if (sev === 'Critical') {
+      lines.push(`   • ¿Qué significa? Esta alerta es CRÍTICA (${counts.Critical} en cola). En ${host} (${srcIp}) hay actividad`);
+      lines.push(`     de alto impacto hacia ${dstIp} (${domain}) bajo el usuario ${user}.`);
+      lines.push(`   • ¿Qué debes hacer ahora? 1) Pulsa arriba "🎯 Extraer IOCs del Caso" para guardar las evidencias.`);
+      lines.push(`     2) Abre la pestaña "🦈 Wireshark PCAP" para ver los paquetes y luego aplica contención SOAR.`);
+    } else if (sev === 'High') {
+      lines.push(`   • ¿Qué significa? Alerta de severidad ALTA (${counts.High} en cola). El equipo ${host} presenta un`);
+      lines.push(`     comportamiento sospechoso hacia ${dstIp} (${domain}) que podría comprometer la cuenta ${user}.`);
+      lines.push(`   • ¿Qué debes hacer ahora? 1) Extrae los IOCs arriba. 2) Revisa en Wireshark PCAP si hubo`);
+      lines.push(`     conexión externa real antes de decidir si bloqueas (True Positive) o cierras (False Positive).`);
+    } else if (sev === 'Medium') {
+      lines.push(`   • ¿Qué significa? Alerta MEDIA (${counts.Medium} en cola). Se detectó una desviación en ${host},`);
+      lines.push(`     pero suele requerir contexto para saber si es una tarea administrativa legítima o un ataque inicial.`);
+      lines.push(`   • ¿Qué debes hacer ahora? Revisa si ${dstIp} (${domain}) pertenece a la red interna (10.x.x.x)`);
+      lines.push(`     o a un proveedor conocido del usuario ${user}.`);
+    } else {
+      lines.push(`   • ¿Qué significa? Alerta BAJA (${counts.Low} en cola). Evento aislado en ${host} sin ráfagas laterales.`);
+      lines.push(`   • ¿Qué debes hacer ahora? Documenta los IOCs por trazabilidad y verifica si corresponde a un`);
+      lines.push(`     Falso Positivo para cerrar la alerta limpiamente.`);
+    }
+
+    out.textContent = lines.join('\n');
+
+    // Desbloquear pestaña Wireshark PCAP
+    const wsBtn = document.getElementById('advTabWiresharkBtn');
+    if (wsBtn) {
+      wsBtn.disabled = false;
+      wsBtn.style.opacity = '1';
+      wsBtn.innerHTML = '🦈 Wireshark PCAP (Listo para analizar)';
+    }
+
+    if (al && typeof window.recordIncidentTimelineEvent === 'function') {
+      window.recordIncidentTimelineEvent(al.id, `Splunk SPL ejecutado (${sev}): ${query}`);
+    }
+  };
+
+  // 2. Asegurar que la barra superior de Extraer IOCs y los botones rápidos SPL siempre se muestren claros
+  function syncExplainedSplAndIocUi() {
+    const suite = document.getElementById('wsAdvancedForensicsSuite');
+    if (!suite) return;
+
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    const host = al ? al.host : 'WKS-01';
+
+    // A. Garantizar botón visible en #advIocResult si aún no se han extraído los IOCs
+    const iocBox = document.getElementById('advIocResult');
+    if (iocBox && !iocBox.querySelector('#btnDirectExtractIocs') && !iocBox.innerHTML.includes('IOCs Extraídos')) {
+      iocBox.style.cssText = 'display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; background:#07101f; border:1px dashed #38bdf8; border-radius:7px; padding:0.55rem 0.7rem; margin-bottom:0.55rem; font-size:0.76rem; color:#e2e8f0;';
+      iocBox.innerHTML = [
+        '<div style="flex:1; min-width:220px; line-height:1.4;">',
+        '  <strong style="color:#38bdf8;">🎯 Paso 1 · Extracción de Indicadores (IOCs):</strong> ',
+        '  <span>Pulsa el botón verde para aislar automáticamente la IP origen, IP destino, dominio y hash SHA-256 de este caso con su explicación.</span>',
+        '</div>',
+        '<button type="button" id="btnDirectExtractIocs" class="btn btn-sm btn-green" onclick="extractActiveCaseIocsNow()">🎯 Extraer IOCs del Caso</button>'
+      ].join('');
+    }
+
+    // B. Añadir botones de consultas SPL explicadas debajo del input si no existen
+    const splInp = document.getElementById('advSplInput');
+    if (splInp && !document.getElementById('splQuickHelperBar')) {
+      const helperBar = document.createElement('div');
+      helperBar.id = 'splQuickHelperBar';
+      helperBar.style.cssText = 'display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center; margin:0.4rem 0; font-size:0.72rem;';
+      helperBar.innerHTML = [
+        '<span style="color:#94a3b8;">Consultas rápidas SPL:</span>',
+        `<button type="button" class="btn btn-sm" style="font-size:0.7rem; padding:0.15rem 0.45rem;" onclick="document.getElementById('advSplInput').value='search * | stats count by severity'; runAdvSplQuery();">📊 Conteo por Severidad</button>`,
+        `<button type="button" class="btn btn-sm" style="font-size:0.7rem; padding:0.15rem 0.45rem;" onclick="document.getElementById('advSplInput').value='search host=${host} | table _time host user src_ip dst_ip'; runAdvSplQuery();">🖥️ Filtrar por este Host (${host})</button>`,
+        `<button type="button" class="btn btn-sm" style="font-size:0.7rem; padding:0.15rem 0.45rem;" onclick="document.getElementById('advSplInput').value='search index=network | stats count by src_ip dst_ip'; runAdvSplQuery();">🌐 Tráfico de Red (IPs)</button>`
+      ].join('');
+      splInp.parentElement.parentElement.insertBefore(helperBar, document.getElementById('advSplOutput'));
+    }
+
+    // C. Enlazar el botón azul "Ejecutar SPL" a nuestra función explicada
+    const splBtn = Array.from(suite.querySelectorAll('button')).find(b => b.textContent.includes('Ejecutar SPL'));
+    if (splBtn && !splBtn.dataset.explainedBound) {
+      splBtn.dataset.explainedBound = '1';
+      splBtn.onclick = () => window.runAdvSplQuery();
+      window.runAdvSplQuery();
+    }
+  }
+
+  setInterval(syncExplainedSplAndIocUi, 500);
+})();
+/* ============================================================================
+   FIX BLINDADO: SIEMPRE MOSTRAR EXPLICACIÓN + HERRAMIENTA + SIGUIENTE PASO EN CONSOLA
+   ============================================================================ */
+(function lockPedagogicalConsoleFeedbackForever() {
+  function buildAlwaysVisibleConsoleGuide(cmdRaw, al) {
+    const low = (cmdRaw || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const { category, logFile, procFile } = typeof getAlertFiles === 'function'
+      ? getAlertFiles(al)
+      : { category: 'EDR', logFile: 'siem.log', procFile: 'artefacto.eml' };
+
+    if (low.startsWith('ls')) {
+      return {
+        meaning: `Listaste los archivos de evidencia capturados en el equipo (${logFile} y ${procFile}).`,
+        analyze: `Fíjate en los dos archivos disponibles: "${logFile}" (registros del evento) y "${procFile}" (artefacto sospechoso).`,
+        tool: 'Visor de Logs en Terminal / CLI (comando cat)',
+        where: `Haz clic abajo en el botón "🔒 2. cat ${logFile}" (o escríbelo en esta terminal).`
+      };
+    }
+
+    if (low.startsWith('cat') || low.startsWith('grep')) {
+      const nextMap = {
+        PHISHING: {
+          analyze: 'Observa la redirección sospechosa (ej. bit.ly -> dominio falso) y el envío POST de credenciales.',
+          tool: 'Analizador de Cabeceras de Correo (eml-headers)',
+          where: `Haz clic abajo en el botón "🔒 3. 📧 eml-headers" (o escribe: eml-headers ${procFile}) para auditar SPF, DKIM y DMARC.`
+        },
+        NETWORK_IDS: {
+          analyze: 'Revisa la IP origen, IP destino y el puerto o protocolo marcado por la alerta de red.',
+          tool: 'Motor IDS Snort en Terminal / CLI',
+          where: `Haz clic abajo en el botón "🔒 3. snort" (o escribe: snort -r ${procFile}) para ver qué firma IDS se activó.`
+        },
+        SPLUNK_AUTH: {
+          analyze: 'Revisa los intentos de inicio de sesión, usuario afectado e IP origen en el log.',
+          tool: 'Buscador SIEM Splunk en Terminal / CLI',
+          where: 'Haz clic abajo en el botón "🔒 3. splunk" para agrupar eventos por IP.'
+        },
+        EDR: {
+          analyze: 'Revisa el proceso padre, el comando ejecutado y el usuario que lanzó la acción.',
+          tool: 'Inspector de Procesos (ps aux)',
+          where: 'Haz clic abajo en el botón "🔒 3. ps aux" para revisar los procesos activos en memoria.'
+        }
+      };
+      const picked = nextMap[category] || {
+        analyze: `Revisa la actividad de ${al ? al.user : 'usuario'} hacia ${al ? al.dstIp : 'IP externa'}.`,
+        tool: 'Consulta WHOIS',
+        where: `Escribe: whois ${al ? al.dstIp : '185.220.101.44'} en esta terminal.`
+      };
+      return {
+        meaning: `Leíste el registro técnico del incidente (${logFile}) confirmando la hora, usuario y destino.`,
+        analyze: picked.analyze,
+        tool: picked.tool,
+        where: picked.where
+      };
+    }
+
+    if (low.startsWith('eml-headers')) {
+      return {
+        meaning: 'Auditaste las cabeceras técnicas del correo (.EML): SPF, DKIM, DMARC y Return-Path.',
+        analyze: 'Compara si SPF/DMARC dicen FAIL y si el dominio del remitente imita a una marca oficial.',
+        tool: 'Consulta WHOIS + Sandbox URLScan / Arsenal OSINT',
+        where: `Haz clic abajo en el botón "🔒 4. 🔍 whois ${al ? al.domain : 'dominio'}" y luego ábrelo en "🧰 Arsenal OSINT".`
+      };
+    }
+
+    if (low.startsWith('whois')) {
+      return {
+        meaning: 'Consultaste la titularidad, país, antigüedad y reportes de abuso del dominio o IP.',
+        analyze: 'Fíjate si el dominio fue creado hace pocos días o si la IP tiene puntaje alto de abuso.',
+        tool: al && al.url ? 'Sandbox de Enlaces (urlscan) y 🍳 CyberChef / Decode' : '🔎 Splunk SPL (abajo)',
+        where: al && al.url
+          ? `Haz clic abajo en "🔒 5. 🌐 urlscan" (o escribe: urlscan ${al.url}).`
+          : 'Baja a "🧰 Herramientas Complementarias & IOCs" y pulsa "Ejecutar SPL".'
+      };
+    }
+
+    if (low.startsWith('urlscan')) {
+      return {
+        meaning: 'Detonaste la URL en un navegador aislado verificando redirecciones y formularios falsos.',
+        analyze: 'Confirma si el sitio suplanta un inicio de sesión corporativo o descarga archivos.',
+        tool: '🎯 Extraer IOCs del Caso + 🔎 Splunk SPL',
+        where: 'Baja a "🧰 Herramientas Complementarias & IOCs" y pulsa el botón verde "🎯 Extraer IOCs del Caso".'
+      };
+    }
+
+    if (low.startsWith('snort')) {
+      return {
+        meaning: 'Evaluaste la captura de red contra reglas IDS identificando la firma maliciosa.',
+        analyze: 'Revisa el nombre de la firma IDS y los puertos involucrados.',
+        tool: 'Wireshark CLI (tshark)',
+        where: `Haz clic abajo en el botón "🔒 4. 🔍 tshark" (o escribe: tshark -r ${procFile} -Y "dns || http").`
+      };
+    }
+
+    if (low.startsWith('tshark')) {
+      return {
+        meaning: 'Inspeccionaste el contenido real de los paquetes de red capturados.',
+        analyze: 'Revisa si hay consultas DNS largas, peticiones HTTP sospechosas o payloads codificados.',
+        tool: '🍳 CyberChef / Decode (pestaña superior) o WHOIS',
+        where: 'Si ves texto codificado, abre arriba "🍳 CyberChef / Decode"; si no, ejecuta whois sobre la IP destino.'
+      };
+    }
+
+    if (low.startsWith('ps')) {
+      return {
+        meaning: 'Listaste los procesos activos en memoria del equipo afectado.',
+        analyze: 'Busca ejecutables corriendo desde Temp/AppData o comandos PowerShell ocultos.',
+        tool: 'Monitor de Conexiones de Red (netstat -ano)',
+        where: 'Haz clic abajo en el botón "🔒 4. netstat -ano" para ver qué PID tiene conexiones externas.'
+      };
+    }
+
+    if (low.startsWith('netstat')) {
+      return {
+        meaning: 'Revisaste las conexiones TCP/UDP abiertas hacia Internet.',
+        analyze: 'Identifica qué PID se conecta a la IP remota sospechosa.',
+        tool: 'Consulta WHOIS + 🧰 Arsenal OSINT',
+        where: `Escribe: whois ${al ? al.dstIp : '185.220.101.44'} en esta terminal.`
+      };
+    }
+
+    return {
+      meaning: 'Comando ejecutado sobre la consola forense.',
+      analyze: 'Revisa la salida mostrada arriba para confirmar indicadores sospechosos.',
+      tool: 'Botón iluminado del Kit o 🍳 CyberChef / Decode',
+      where: 'Pulsa el siguiente botón numerado debajo de esta consola o revisa el panel X-Ray inferior.'
+    };
+  }
+
+  // Envolver runSiemCommand como capa final garantizada
+  const currentRunSiem = window.runSiemCommand;
+  if (typeof currentRunSiem === 'function') {
+    window.runSiemCommand = function () {
+      const inp = document.getElementById('siemConsoleInput');
+      const rawCmd = (inp ? inp.value : '').trim();
+      currentRunSiem.apply(this, arguments);
+
+      if (!rawCmd) return;
+      const out = document.getElementById('siemConsoleOutput');
+      const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+      if (!out) return;
+
+      // Evitar duplicados si algún bloque anterior ya imprimió una guía
+      out.textContent = out.textContent.replace(/┌─ 💡 QUÉ ACABAS DE DESCUBRIR:[\s\S]*?└─ 👉 DÓNDE HACER CLIC:.*\n/g, '');
+
+      const g = buildAlwaysVisibleConsoleGuide(rawCmd, al);
+      out.textContent += [
+        `┌─ 💡 QUÉ ACABAS DE DESCUBRIR:`,
+        `│  • ${g.meaning}`,
+        `│  🔎 QUÉ ANALIZAR: ${g.analyze}`,
+        `│  🛠️ HERRAMIENTA A USAR AHORA: ${g.tool}`,
+        `└─ 👉 DÓNDE HACER CLIC: ${g.where}\n`
+      ].join('\n');
+      out.scrollTop = out.scrollHeight;
+    };
+  }
+})();
+/* ============================================================================
+   MEJORA UX: BOTÓN AMPLIAR / REDUCIR VENTANA DE LOGS, SPL Y CONSOLAS
+   ============================================================================ */
+(function initExpandableConsoleAndSplBoxes() {
+  window.toggleExpandOutputBox = function (boxId, btnEl) {
+    const box = document.getElementById(boxId);
+    if (!box) return;
+
+    const isExpanded = box.dataset.expanded === '1';
+    if (!isExpanded) {
+      box.dataset.origMaxHeight = box.style.maxHeight || '';
+      box.dataset.origHeight = box.style.height || '';
+      box.style.maxHeight = '620px';
+      box.style.height = '440px';
+      box.dataset.expanded = '1';
+      if (btnEl) {
+        btnEl.innerHTML = '🗗 Reducir Vista';
+        btnEl.classList.add('btn-amber');
+      }
+    } else {
+      box.style.maxHeight = box.dataset.origMaxHeight || '190px';
+      box.style.height = box.dataset.origHeight || 'auto';
+      box.dataset.expanded = '0';
+      if (btnEl) {
+        btnEl.innerHTML = '⛶ Ampliar Vista';
+        btnEl.classList.remove('btn-amber');
+      }
+    }
+  };
+
+  function injectExpandControlsIntoBoxes() {
+    const targets = [
+      { id: 'advSplOutput', btnId: 'btnExpandSplBox', label: 'Splunk SPL' },
+      { id: 'siemConsoleOutput', btnId: 'btnExpandSiemBox', label: 'Consola SIEM' },
+      { id: 'siem_chefOutput', btnId: 'btnExpandChefBox', label: 'CyberChef' },
+      { id: 'ptConsoleOutput', btnId: 'btnExpandPtBox', label: 'Consola Pentest' }
+    ];
+
+    targets.forEach(t => {
+      const box = document.getElementById(t.id);
+      if (!box) return;
+
+      // Habilitar también estiramiento manual desde la esquina inferior derecha
+      box.style.resize = 'vertical';
+      box.style.overflowY = 'auto';
+
+      if (document.getElementById(t.btnId)) return;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = t.btnId;
+      btn.className = 'btn btn-sm';
+      btn.style.cssText = 'font-size:0.72rem; padding:0.2rem 0.5rem; margin-top:0.35rem; width:100%; justify-content:center;';
+      btn.innerHTML = '⛶ Ampliar Vista';
+      btn.onclick = () => window.toggleExpandOutputBox(t.id, btn);
+
+      // Si tiene al lado el botón "Copiar Logs" (como en SPL), colocarlo justo debajo de él
+      const siblingCol = box.nextElementSibling;
+      if (siblingCol && siblingCol.querySelector && siblingCol.querySelector('button')) {
+        siblingCol.appendChild(btn);
+      } else {
+        btn.style.width = 'auto';
+        btn.style.marginBottom = '0.35rem';
+        box.parentElement.insertBefore(btn, box);
+      }
+    });
+  }
+
+  setInterval(injectExpandControlsIntoBoxes, 600);
+  injectExpandControlsIntoBoxes();
+})();
+
 
