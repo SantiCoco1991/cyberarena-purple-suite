@@ -23835,3 +23835,97 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     updatePaceStatusBadge('· En espera de turno', false);
   }
 })();
+/* ============================================================================
+   FIX DEFINITIVO: BANNER OSINT 100% FIJO Y ESTÁTICO (SIN PARPADEO)
+   ============================================================================ */
+(function initRockSolidStaticOsintBanner() {
+  // 1. Ocultar por CSS los banners anteriores donde pelean los 3 intervalos
+  const lockStyle = document.createElement('style');
+  lockStyle.textContent = `
+    .osint-top-bulb-banner,
+    .osint-smart-bulb-tip {
+      display: none !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+  `;
+  document.head.appendChild(lockStyle);
+
+  function isVisibleEl(el) {
+    return !!(el && el.offsetParent !== null && getComputedStyle(el).display !== 'none');
+  }
+
+  function syncStaticOsintBanner() {
+    const visibleXrays = Array.from(document.querySelectorAll('.xray-console-card, .xray-box')).filter(isVisibleEl);
+    if (!visibleXrays.length) return;
+
+    // Elegir el X-Ray principal visible (en SIEM/Carrera el de la columna derecha)
+    const targetCard = visibleXrays.find(el => el.id === 'soarXrayPreview') || visibleXrays[0];
+    const parent = targetCard.parentElement;
+    if (!parent) return;
+
+    // Eliminar cualquier instancia huérfana en otras pestañas ocultas
+    document.querySelectorAll('#fixedStaticOsintBanner').forEach(el => {
+      if (el.parentElement !== parent) el.remove();
+    });
+
+    const data = typeof window.getActiveScenarioIocData === 'function'
+      ? window.getActiveScenarioIocData()
+      : { ioc: '10.20.14.38', type: 'ip', source: 'Laboratorio' };
+
+    const signature = `${data.source}|${data.ioc}|${data.type}`;
+    let banner = document.getElementById('fixedStaticOsintBanner');
+
+    // Si ya existe en el contenedor correcto y el caso/IOC no ha cambiado, NO tocar el DOM
+    if (banner && banner.parentElement === parent && banner.dataset.staticSig === signature) {
+      return;
+    }
+
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'fixedStaticOsintBanner';
+      banner.style.cssText = [
+        'margin-top: 0.65rem;',
+        'margin-bottom: 0.55rem;',
+        'background: linear-gradient(90deg, rgba(250,204,21,0.14), rgba(56,189,248,0.10));',
+        'border: 1px solid #facc15;',
+        'border-left: 4px solid #facc15;',
+        'border-radius: 8px;',
+        'padding: 0.6rem 0.75rem;',
+        'font-size: 0.78rem;',
+        'color: #fef08a;',
+        'display: flex;',
+        'justify-content: space-between;',
+        'align-items: center;',
+        'flex-wrap: wrap;',
+        'gap: 0.5rem;'
+      ].join(' ');
+    }
+
+    const recMap = {
+      ip: { tools: 'AbuseIPDB, GreyNoise o VirusTotal', reason: `para comprobar si la IP ${data.ioc} tiene reportes de abuso o si es tráfico interno/benigno.` },
+      domain: { tools: 'Cisco Talos, VirusTotal o AlienVault OTX', reason: `para auditar la reputación y antigüedad del dominio ${data.ioc}.` },
+      url: { tools: 'URLScan.io, PhishTank o URLhaus', reason: `para analizar el enlace ${data.ioc} en un navegador aislado.` },
+      hash: { tools: 'MalwareBazaar, ANY.RUN o VirusTotal', reason: `para cotejar el hash SHA-256 contra familias de malware.` },
+      cve: { tools: 'CISA KEV y NVD (NIST)', reason: `para verificar explotación activa y severidad CVSS de ${data.ioc}.` }
+    };
+    const rec = recMap[data.type] || recMap.ip;
+
+    banner.dataset.staticSig = signature;
+    banner.innerHTML = [
+      `<div style="flex:1; min-width:220px; line-height:1.45;">`,
+      `  💡 <strong>Sugerencia OSINT (${data.source}):</strong> Abre <strong>🧰 Arsenal OSINT</strong> y valida en <strong>${rec.tools}</strong> ${rec.reason}<br>`,
+      `  <span style="color:#7dd3fc; font-size:0.74rem;">Indicador activo: <code>${data.ioc}</code></span>`,
+      `</div>`,
+      `<button type="button" class="btn btn-sm" style="border-color:#facc15; background:#422006; color:#fde047; font-weight:700; white-space:nowrap;" onclick="openOsintArsenalModal()">🧰 Validar en Arsenal OSINT</button>`
+    ].join('');
+
+    if (banner.parentElement !== parent) {
+      parent.insertBefore(banner, targetCard);
+    }
+  }
+
+  setInterval(syncStaticOsintBanner, 500);
+  syncStaticOsintBanner();
+})();
+
