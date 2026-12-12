@@ -23928,4 +23928,230 @@ window.PURPLE_ARENA_12_SCENARIOS = [
   setInterval(syncStaticOsintBanner, 500);
   syncStaticOsintBanner();
 })();
+/* ============================================================================
+   UPGRADE PENTESTING: 6 FASES COMPLETAS + X-RAY DETALLADO + ENVÍO A NOTAS
+   ============================================================================ */
+(function initDetailedPentestXrayAndNoteTransfer() {
+  // 1. Asegurar que todos los contratos cargados tengan las 6 fases y salidas completas
+  function upgradePentestOffersData() {
+    if (!Array.isArray(state.pentestOffers)) return;
+    state.pentestOffers.forEach(off => {
+      if (off.client && off.client.includes('El Trigo')) {
+        const ip = off.targetIp || '10.10.15.12';
+        off.steps = [
+          { cmd: `ping -c 2 ${ip}`, desc: 'Paso 1 · Conectividad ICMP con el servidor' },
+          { cmd: `nmap -sV -F ${ip}`, desc: 'Paso 2 · Escaneo rápido (-F) de puertos comunes' },
+          { cmd: `whatweb http://${ip}`, desc: 'Paso 3 · Fingerprinting de tecnologías web' },
+          { cmd: `curl -s http://${ip}/robots.txt`, desc: 'Paso 4 · Auditar robots.txt en busca de rutas ocultas' },
+          { cmd: `gobuster dir -u http://${ip} -w common.txt`, desc: 'Paso 5 · Fuzzing de directorios para confirmar rutas' },
+          { cmd: `curl -s http://${ip}/panel-secreto/notas_admin.txt`, desc: 'Paso 6 · Extraer evidencia de credenciales expuestas' }
+        ];
+        off.outputs = {
+          'ping': `PING ${ip} (${ip}) 56(84) bytes of data.\n64 bytes from ${ip}: icmp_seq=1 ttl=64 time=18.2 ms\n64 bytes from ${ip}: icmp_seq=2 ttl=64 time=17.9 ms\n--- ${ip} ping statistics ---\n2 packets transmitted, 2 received, 0% packet loss`,
+          'nmap': `Starting Nmap 7.95 ( https://nmap.org )\nNmap scan report for ${ip}\nHost is up (0.014s latency).\nNot shown: 99 closed tcp ports (reset)\nPORT   STATE SERVICE VERSION\n80/tcp open  http    nginx 1.18.0 (Ubuntu)`,
+          'whatweb': `http://${ip} [200 OK] Country[CO], HTTPServer[Ubuntu Linux][nginx/1.18.0], HTML5, Title[Panadería Artesanal El Trigo]`,
+          'robots.txt': `User-agent: *\nDisallow: /panel-secreto/\n# Recordatorio interno: subir notas_admin.txt aqui temporalmente`,
+          'gobuster': `Gobuster v3.6 | Target: http://${ip} | Wordlist: common.txt\n/index.html           (Status: 200) [Size: 1420]\n/panel-secreto        (Status: 301) [--> http://${ip}/panel-secreto/]`,
+          'notas_admin.txt': `[HTTP 200 OK · Acceso sin autenticación]\nUsuario panel: admin_trigo\nClave temporal: Trigo2026*\nEVIDENCIA_AUDITORIA: FLAG{LVL1_TRIGO_RECON_EASY}`
+        };
+      }
+    });
+  }
+  upgradePentestOffersData();
+
+  // 2. Generar explicación técnica profunda para cualquier comando ejecutado en Pentesting
+  function buildRichPentestStepExplanation(off, cmdRaw, outputText) {
+    const low = (cmdRaw || '').toLowerCase();
+    const ip = off.targetIp;
+
+    if (low.includes('ping')) {
+      return {
+        badge: 'Fase 1 · Reconocimiento de Red (ICMP)',
+        what: `Se enviaron paquetes ICMP Echo Request hacia ${ip} para comprobar que el host esté encendido y alcanzable desde nuestra VPN de auditoría.`,
+        finding: `El servidor respondió con 0% de pérdida de paquetes y TTL=64 (valor característico de sistemas operativos Linux).`,
+        reportSummary: `[Fase 1 - Conectividad] Comando: ${cmdRaw} -> Host ${ip} activo (TTL=64, Linux).`,
+        next: `Ejecuta el Paso 2: nmap -sV -F ${ip}`
+      };
+    }
+    if (low.includes('nmap')) {
+      return {
+        badge: 'Fase 2 · Enumeración de Puertos & Versiones',
+        what: `Nmap escaneó los puertos TCP más frecuentes (-F) e interrogó los banners de red (-sV) para identificar el software exacto corriendo en ${ip}.`,
+        finding: `Se descubrió el puerto 80/tcp (HTTP) abierto ejecutando el servidor web nginx 1.18.0 sobre Ubuntu Linux.`,
+        reportSummary: `[Fase 2 - Escaneo Nmap] Comando: ${cmdRaw} -> Puerto 80/tcp abierto (nginx 1.18.0 Ubuntu).`,
+        next: `Ejecuta el Paso 3: whatweb http://${ip}`
+      };
+    }
+    if (low.includes('whatweb')) {
+      return {
+        badge: 'Fase 3 · Fingerprinting de Tecnologías Web',
+        what: `WhatWeb analizó las cabeceras HTTP de respuesta y el código HTML inicial para identificar el stack tecnológico y la ausencia de un WAF bloqueando peticiones.`,
+        finding: `Servidor HTTPServer[Ubuntu Linux][nginx/1.18.0] con código 200 OK y sin firewall de aplicaciones (WAF) filtrando el reconocimiento.`,
+        reportSummary: `[Fase 3 - Fingerprinting] Comando: ${cmdRaw} -> Stack nginx 1.18.0 sobre Ubuntu sin WAF perimetral.`,
+        next: `Ejecuta el Paso 4: curl -s http://${ip}/robots.txt`
+      };
+    }
+    if (low.includes('robots.txt')) {
+      return {
+        badge: 'Fase 4 · Análisis de Archivos Públicos (robots.txt)',
+        what: `El archivo /robots.txt indica a los motores de búsqueda qué rutas no indexar, pero es públicamente legible por cualquier usuario o auditor.`,
+        finding: `Hallazgo de exposición de información (CWE-200): revela el directorio oculto "/panel-secreto/" y un comentario interno mencionando el archivo "notas_admin.txt".`,
+        reportSummary: `[Fase 4 - Hallazgo robots.txt] Comando: ${cmdRaw} -> Expone ruta oculta /panel-secreto/ y referencia a notas_admin.txt.`,
+        next: `Ejecuta el Paso 5: gobuster dir -u http://${ip} -w common.txt`
+      };
+    }
+    if (low.includes('gobuster')) {
+      return {
+        badge: 'Fase 5 · Fuzzing de Directorios Web (Gobuster)',
+        what: `Gobuster realizó fuerza bruta de directorios contra http://${ip} usando el diccionario common.txt para confirmar qué rutas existen realmente en el servidor.`,
+        finding: `Se confirmó la existencia del directorio "/panel-secreto" respondiendo con código HTTP 301 sin exigir autenticación previa.`,
+        reportSummary: `[Fase 5 - Fuzzing Gobuster] Comando: ${cmdRaw} -> Confirmado directorio /panel-secreto (HTTP 301) accesible sin autenticación.`,
+        next: `Ejecuta el Paso 6: curl -s http://${ip}/panel-secreto/notas_admin.txt`
+      };
+    }
+    if (low.includes('notas_admin') || low.includes('curl') || low.includes('sqlmap') || low.includes('sudo') || low.includes('cat')) {
+      return {
+        badge: 'Fase 6 · Prueba de Concepto (PoC) & Evidencia Final',
+        what: `Se realizó una petición directa HTTP GET mediante curl para demostrar el impacto real de dejar archivos administrativos sin control de acceso.`,
+        finding: `Compromiso de credenciales administrativas en texto plano (admin_trigo / Trigo2026*) y extracción de la evidencia FLAG{LVL1_TRIGO_RECON_EASY}.`,
+        reportSummary: `[Fase 6 - PoC Confirmada] Comando: ${cmdRaw} -> Acceso sin autenticación a /panel-secreto/notas_admin.txt exponiendo credenciales en texto plano (admin_trigo).`,
+        next: `Pega la FLAG abajo, abre "📝 Taller de Informes" para redactar tu reporte y cobra tu recompensa.`
+      };
+    }
+
+    return {
+      badge: `${off.pathTag} · Guía Metodológica`,
+      what: `En esta auditoría ética sobre ${off.client} (${ip}) debes seguir los pasos numerados arriba en orden para recolectar evidencia reproducible.`,
+      finding: `Cada comando ejecutado revela información técnica clave para justificar la vulnerabilidad (${off.vulnType}).`,
+      reportSummary: `[Auditoría ${off.id}] Objetivo: ${ip} · Vulnerabilidad: ${off.vulnType}`,
+      next: `Escribe el comando del Paso 1 (${off.steps[0]?.cmd || 'nmap'}) en la terminal.`
+    };
+  }
+
+  // 3. Función para enviar el hallazgo explicado directo a "🗒️ Evidencia & Notas"
+  window.sendPentestFindingToNotepad = function () {
+    const data = window._lastPentestXrayExport;
+    if (!data) return;
+
+    state.fieldEvidencePad = state.fieldEvidencePad || { iocs: '', cmds: '', notes: '' };
+    const stamp = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+
+    if (!state.fieldEvidencePad.iocs.includes(data.ip)) {
+      state.fieldEvidencePad.iocs = `${state.fieldEvidencePad.iocs ? state.fieldEvidencePad.iocs + '\n' : ''}Cliente: ${data.client} | IP: ${data.ip} | Dominio: ${data.domain}`;
+    }
+    state.fieldEvidencePad.cmds = `${state.fieldEvidencePad.cmds ? state.fieldEvidencePad.cmds + '\n\n' : ''}[${stamp}] $ ${data.cmd}\n${data.out}`;
+    state.fieldEvidencePad.notes = `${state.fieldEvidencePad.notes ? state.fieldEvidencePad.notes + '\n' : ''}• ${data.reportSummary}`;
+
+    saveState('Evidencia Pentest enviada al cuaderno');
+    if (typeof toggleTacticalNotepad === 'function') toggleTacticalNotepad(true);
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+    showToast('🗒️ Comando, salida y explicación técnica enviados a tu Cuaderno de Notas.');
+  };
+
+  // 4. Sobrescribir la consola y el visor X-Ray de Pentesting para mostrar la explicación detallada
+  window.runPentestCommand = function () {
+    const inp = document.getElementById('ptConsoleInput');
+    const out = document.getElementById('ptConsoleOutput');
+    if (!inp || !out) return;
+    const raw = inp.value.trim();
+    if (!raw) return;
+    inp.value = '';
+
+    upgradePentestOffersData();
+    const off = (state.pentestOffers || []).find(o => o.id === state.activePentestId) || state.pentestOffers[0];
+    if (!off) return;
+
+    const low = raw.toLowerCase();
+    out.textContent += `\nkali@redteam:~/auditoria_${off.id.toLowerCase()}$ ${raw}\n`;
+
+    let responseText = `Comando "${raw}" ejecutado contra ${off.targetIp}.`;
+    if (low === 'help' || low === '?') {
+      responseText = 'Herramientas disponibles: ping, nmap, whatweb, curl, gobuster, nikto, sqlmap, hydra, sudo -l, find, clear';
+    } else if (low === 'clear') {
+      out.textContent = `[Kali Linux Offensive Lab · ${off.client}] Terminal limpiada.\n`;
+      return;
+    } else {
+      // Buscar coincidencia específica (priorizando claves más largas como notas_admin.txt antes que curl)
+      const sortedKeys = Object.keys(off.outputs || {}).sort((a, b) => b.length - a.length);
+      const matchedKey = sortedKeys.find(k => low.includes(k.toLowerCase()));
+      if (matchedKey) {
+        responseText = off.outputs[matchedKey];
+      }
+    }
+
+    out.textContent += `${responseText}\n`;
+    out.scrollTop = out.scrollHeight;
+
+    // Marcar paso como completado en el contador (1/6, 2/6... 6/6)
+    state.pentestCompletedSteps = state.pentestCompletedSteps || {};
+    if (!state.pentestCompletedSteps[off.id]) state.pentestCompletedSteps[off.id] = [];
+
+    off.steps.forEach((st, idx) => {
+      const stepTokens = st.cmd.toLowerCase().split(/\s+/);
+      const mainTool = stepTokens[0];
+      const specificArg = stepTokens[stepTokens.length - 1];
+      if (low.includes(mainTool) && (low.includes(specificArg) || stepTokens.length <= 3)) {
+        if (!state.pentestCompletedSteps[off.id].includes(idx)) {
+          state.pentestCompletedSteps[off.id].push(idx);
+        }
+      }
+    });
+
+    // Actualizar contador visual en pantalla
+    const view = document.getElementById('viewPentest');
+    if (view) {
+      const doneCount = state.pentestCompletedSteps[off.id].length;
+      const total = off.steps.length;
+      view.querySelectorAll('.panel-title span').forEach(sp => {
+        if (sp.textContent.includes('Chuleta Táctica Realista')) {
+          sp.textContent = `📘 Chuleta Táctica Realista (${total} Fases · ${doneCount}/${total} completadas)`;
+        }
+      });
+      state.pentestCompletedSteps[off.id].forEach(idx => {
+        const card = view.querySelectorAll('.spec-card-box > div[style*="grid-template-columns"] > div')[idx];
+        if (card) {
+          card.style.borderColor = '#22c55e';
+          card.style.background = '#0c1f17';
+          const stTitle = card.querySelector('strong');
+          if (stTitle && !stTitle.textContent.startsWith('✅')) {
+            stTitle.textContent = '✅ ' + stTitle.textContent.replace(/^▶\s*/, '');
+            stTitle.style.color = '#4ade80';
+          }
+        }
+      });
+    }
+
+    // Renderizar X-Ray detallado + guardar datos para el botón "Enviar a Notas"
+    const info = buildRichPentestStepExplanation(off, raw, responseText);
+    window._lastPentestXrayExport = {
+      client: off.client,
+      ip: off.targetIp,
+      domain: off.domain,
+      cmd: raw,
+      out: responseText,
+      reportSummary: info.reportSummary
+    };
+
+    const xrayBox = document.getElementById('ptXrayBox');
+    if (xrayBox) {
+      xrayBox.innerHTML = [
+        '<div class="xray-console-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem;">',
+        '  <strong style="color:#f87171; font-size:0.86rem;">🩻 X-Ray Técnico Detallado (Listo para Informe)</strong>',
+        '  <div style="display:flex; gap:0.4rem; align-items:center;">',
+        `    <span class="xray-cmd-badge" style="border-color:#ef4444; color:#fca5a5; background:#450a0a;">${info.badge}</span>`,
+        '    <button type="button" class="btn btn-sm btn-amber" onclick="sendPentestFindingToNotepad()">🗒️ Enviar Hallazgo a Notas</button>',
+        '  </div>',
+        '</div>',
+        '<div class="xray-step-grid">',
+        `  <div class="xray-step-item xray-step-what"><strong>1. 🔍 ¿Qué hace técnicamente este comando?</strong><span>${info.what}</span></div>`,
+        `  <div class="xray-step-item xray-step-watch"><strong>2. 📌 Hallazgo obtenido (Para tu informe):</strong><span style="color:#fde68a;">${info.finding}</span></div>`,
+        `  <div class="xray-step-item xray-step-next"><strong>3. ➡️ Siguiente paso táctico:</strong><span>${info.next}</span></div>`,
+        '</div>'
+      ].join('\n');
+    }
+
+    saveState('Comando Pentest ejecutado');
+    if (typeof playTacticalTone === 'function') playTacticalTone('success');
+  };
+})();
 
