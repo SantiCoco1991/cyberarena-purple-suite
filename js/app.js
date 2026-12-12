@@ -21885,3 +21885,211 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     }
   }
 })();
+/* ============================================================================
+   FIX INTEGRAL (3 PUNTOS):
+   1. ARSENAL OSINT: SOLO HABILITA PLATAFORMAS VÁLIDAS SEGÚN EL TIPO DE IOC
+   2. MULTICONSOLA SIEMPRE LIBRE (CLI/WS/LOGS/PY) + VALIDACIÓN REAL PASO 1
+   3. BOTÓN AUTO-GUARDADO SIEMPRE LIBRE + GUARDADO EN CADA TAREA/CHECKLIST
+   ============================================================================ */
+(function fixOsintFilteringMultiConsoleLockAndAutoSave() {
+  // --------------------------------------------------------------------------
+  // 1. ARSENAL OSINT: DETECTAR TIPO DE IOC Y HABILITAR SOLO HERRAMIENTAS APTAS
+  // --------------------------------------------------------------------------
+  function classifyIocKind(rawVal) {
+    const v = (rawVal || '').trim().toLowerCase();
+    if (!v || /xxx|ejemplo|placeholder/.test(v)) return 'invalid';
+    if (/^cve-\d{4}-\d+/.test(v)) return 'cve';
+    if (/^[a-f0-9]{32,64}$/.test(v)) return 'hash';
+    if (/^https?:\/\//.test(v) || v.includes('/')) return 'url';
+    if (/^(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)\.(25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(v)) return 'ip';
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return 'domain';
+    return 'invalid';
+  }
+
+  // Qué tipos de IOC acepta realmente cada plataforma OSINT
+  const TOOL_SUPPORTED_TYPES = {
+    'AbuseIPDB': ['ip'],
+    'GreyNoise': ['ip'],
+    'VirusTotal': ['ip', 'domain', 'url', 'hash'],
+    'Cisco Talos': ['ip', 'domain'],
+    'URLScan.io': ['url', 'domain'],
+    'URLhaus': ['url', 'domain'],
+    'PhishTank': ['url'],
+    'Safe Browsing': ['url', 'domain'],
+    'ANY.RUN': ['url', 'hash'],
+    'MalwareBazaar': ['hash'],
+    'Hybrid Analysis': ['url', 'hash'],
+    'Triage': ['url', 'hash'],
+    'CISA KEV': ['cve'],
+    'NVD (NIST)': ['cve'],
+    'AlienVault OTX': ['ip', 'domain', 'url', 'hash', 'cve'],
+    'ThreatFox': ['ip', 'domain', 'url', 'hash']
+  };
+
+  window.syncOsintModalAllowedTools = function () {
+    const modal = document.getElementById('osintArsenalModal');
+    const inp = document.getElementById('osintTargetIocInp');
+    if (!modal || !inp) return;
+
+    const kind = classifyIocKind(inp.value);
+    const kindLabels = {
+      ip: '🌐 Dirección IPv4',
+      domain: '🏷️ Nombre de Dominio',
+      url: '🔗 Enlace URL Completo',
+      hash: '🧬 Hash Criptográfico (MD5/SHA256)',
+      cve: '🛡️ Identificador de Vulnerabilidad (CVE)',
+      invalid: '⚠️ Indicador Inválido / Vacío'
+    };
+
+    let statusPill = document.getElementById('osintDetectedKindBadge');
+    if (!statusPill) {
+      statusPill = document.createElement('span');
+      statusPill.id = 'osintDetectedKindBadge';
+      statusPill.className = 'badge badge-progress';
+      inp.insertAdjacentElement('afterend', statusPill);
+    }
+    statusPill.textContent = `Tipo detectado: ${kindLabels[kind] || kind}`;
+
+    modal.querySelectorAll('button[onclick*="_runDidacticOsintQuery"]').forEach(btn => {
+      const card = btn.closest('div[style*="border-radius:6px"]');
+      const strongEl = card ? card.querySelector('strong') : null;
+      const toolName = strongEl ? strongEl.childNodes[0].textContent.trim() : '';
+      const allowedKinds = TOOL_SUPPORTED_TYPES[toolName] || ['ip', 'domain', 'url', 'hash', 'cve'];
+
+      const canUse = kind !== 'invalid' && allowedKinds.includes(kind);
+      btn.disabled = !canUse;
+      btn.style.opacity = canUse ? '1' : '0.35';
+      btn.textContent = canUse ? '🔍 Evaluar IOC' : `🚫 Solo ${allowedKinds.join('/').toUpperCase()}`;
+      if (card) card.style.opacity = canUse ? '1' : '0.55';
+    });
+  };
+
+  const prevOpenOsintDidactic = window.openOsintArsenalModal;
+  if (typeof prevOpenOsintDidactic === 'function') {
+    window.openOsintArsenalModal = function () {
+      prevOpenOsintDidactic.apply(this, arguments);
+      const inp = document.getElementById('osintTargetIocInp');
+      if (inp && !inp.dataset.osintFilterBound) {
+        inp.dataset.osintFilterBound = '1';
+        inp.addEventListener('input', window.syncOsintModalAllowedTools);
+      }
+      // Enganchar también los botones de "Copiar IOC del Caso"
+      const modal = document.getElementById('osintArsenalModal');
+      if (modal) {
+        modal.querySelectorAll('button').forEach(b => {
+          if ((b.textContent || '').includes('Copiar IOC')) {
+            b.addEventListener('click', () => setTimeout(window.syncOsintModalAllowedTools, 30));
+          }
+        });
+      }
+      window.syncOsintModalAllowedTools();
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. DESBLOQUEAR SIEMPRE LAS 4 PESTAÑAS DE MULTICONSOLA (CLI / WS / LOGS / PY)
+  //    Y EXIGIR COMANDOS REALES ANTES DE VALIDAR EL PASO 1 EN ACADEMIA
+  // --------------------------------------------------------------------------
+  function keepMultiConsoleTabsUnlockedAndVisible() {
+    ['acad', 'siem'].forEach(prefix => {
+      ['cli', 'ws', 'logs', 'py'].forEach(tab => {
+        const btn = document.getElementById(`${prefix}_tab_${tab}`);
+        if (!btn) return;
+        btn.disabled = false;
+        btn.style.opacity = '1';
+        btn.style.cursor = 'pointer';
+        delete btn.dataset.origSecCmd;
+        delete btn.dataset.secScopeKey;
+        const cleanNames = {
+          cli: '🖥️ Terminal / CLI',
+          ws: '🦈 Wireshark / PCAP',
+          logs: '📊 SIEM / Logs',
+          py: '🐍 Python 3'
+        };
+        if (btn.textContent.includes('🔒') || btn.textContent.includes('✅')) {
+          btn.textContent = cleanNames[tab];
+        }
+      });
+    });
+
+    // Asegurar que la consola CLI nunca quede oculta si ninguna otra pestaña está abierta
+    const labOut = document.getElementById('labConsoleOutput');
+    const wsAcad = document.getElementById('acad_view_ws');
+    const logsAcad = document.getElementById('acad_view_logs');
+    const pyAcad = document.getElementById('acad_view_py');
+    const anyOtherAcadOpen = (wsAcad && wsAcad.style.display === 'block') ||
+                             (logsAcad && logsAcad.style.display === 'block') ||
+                             (pyAcad && pyAcad.style.display === 'block');
+
+    if (labOut && !anyOtherAcadOpen) {
+      labOut.style.display = 'block';
+      const inputRow = labOut.parentElement?.querySelector('.console-input-row');
+      const quickRow = document.getElementById('labQuickCmds');
+      if (inputRow) inputRow.style.display = 'flex';
+      if (quickRow) quickRow.style.display = 'flex';
+    }
+  }
+
+  // Evitar que el bloqueador viejo vuelva a poner candados en las pestañas de multiconsola
+  const prevSecondaryLocks = window.applyLocksToAllSecondaryConsoles;
+  window.applyLocksToAllSecondaryConsoles = function () {
+    if (typeof prevSecondaryLocks === 'function') prevSecondaryLocks.apply(this, arguments);
+    keepMultiConsoleTabsUnlockedAndVisible();
+  };
+  setInterval(keepMultiConsoleTabsUnlockedAndVisible, 400);
+
+  // Exigir al menos 2 comandos ejecutados en la consola de Academia antes de permitir "1. Validar Análisis"
+  const prevMarkStep1 = window.markLabStep1;
+  window.markLabStep1 = function (key, taskNum) {
+    const stepsRun = (state.academyConsoleStep && state.academyConsoleStep[key]) || 0;
+    if (stepsRun < 2) {
+      if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+      showToast(`🔒 Ejecuta primero los 2 comandos requeridos en la consola derecha (${stepsRun}/2 ejecutados) antes de validar el Paso 1.`);
+      return;
+    }
+    if (typeof prevMarkStep1 === 'function') prevMarkStep1.apply(this, arguments);
+  };
+
+  // --------------------------------------------------------------------------
+  // 3. BOTÓN AUTO-GUARDADO SIEMPRE HABILITADO + GUARDADO AUTOMÁTICO EN CADA AVANCE
+  // --------------------------------------------------------------------------
+  const prevStrictNav = window.applyRoadmapStrictNavigationLock;
+  window.applyRoadmapStrictNavigationLock = function () {
+    if (typeof prevStrictNav === 'function') prevStrictNav.apply(this, arguments);
+    const diskBtn = document.getElementById('topDiskAutoSaveBtn');
+    if (diskBtn) {
+      diskBtn.disabled = false;
+      diskBtn.style.opacity = '1';
+      diskBtn.style.cursor = 'pointer';
+    }
+  };
+
+  // Disparar guardado automático inmediato cada vez que se complete cualquier tarea, alerta o checklist
+  const hookFnsForInstantSave = [
+    'submitTaskFlag',
+    'executeSoarPlaybook',
+    'toggleRoadmapCheck',
+    'completePracticalProject',
+    'submitThmGameFlag',
+    'verifyAndSaveMalwareReport',
+    'checkSpecExerciseAnswer'
+  ];
+
+  hookFnsForInstantSave.forEach(fnName => {
+    const orig = window[fnName];
+    if (typeof orig === 'function') {
+      window[fnName] = function () {
+        const res = orig.apply(this, arguments);
+        if (typeof saveState === 'function') {
+          saveState(`Progreso guardado (${fnName})`);
+        }
+        return res;
+      };
+    }
+  });
+
+  keepMultiConsoleTabsUnlockedAndVisible();
+  if (typeof window.applyRoadmapStrictNavigationLock === 'function') {
+    window.applyRoadmapStrictNavigationLock();
+  }
+})();
