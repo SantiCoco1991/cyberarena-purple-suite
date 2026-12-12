@@ -22093,3 +22093,382 @@ window.PURPLE_ARENA_12_SCENARIOS = [
     window.applyRoadmapStrictNavigationLock();
   }
 })();
+/* ============================================================================
+   UPGRADE PEDAGÓGICO FINAL (PUNTOS 1, 2 Y 3):
+   1. GUÍA DETALLADA PARA PRINCIPIANTES EN WIRESHARK / SIEM / PYTHON + X-RAY
+   2. LIMPIEZA TOTAL DE "▶ 2." REPETIDOS EN TÍTULOS DE CONSOLA
+   3. PUNTO OBLIGATORIO DE ANOTACIÓN DE EVIDENCIA EN CUADERNO PARA AVANZAR
+   ============================================================================ */
+(function initPedagogicalXrayAndCleanHeaders() {
+  // 1. LIMPIAR LOS "▶ 2." REPETIDOS EN TODOS LOS ENCABEZADOS DE CONSOLA
+  function cleanDuplicateArrowsInHeaders() {
+    document.querySelectorAll('.panel-title span, .panel-title, h3, h4').forEach(el => {
+      if (el.children.length === 0 && el.textContent.includes('▶')) {
+        el.textContent = el.textContent.replace(/(?:▶\s*\d+\.\s*)+/g, '').trim();
+      }
+    });
+  }
+  setInterval(cleanDuplicateArrowsInHeaders, 400);
+  cleanDuplicateArrowsInHeaders();
+
+  // 2. GUÍA EXPLICADA PARA PRINCIPIANTES EN WIRESHARK, SIEM/LOGS Y PYTHON 3
+  const prevSwitchMulti = window.switchMultiConsoleTab;
+  window.switchMultiConsoleTab = function (prefix, tab) {
+    if (typeof prevSwitchMulti === 'function') prevSwitchMulti.apply(this, arguments);
+
+    const xrayEl = document.getElementById(prefix === 'acad' ? 'labXrayBox' : 'siemConsoleXrayBox');
+    if (!xrayEl) return;
+
+    const al = (state.alerts || []).find(a => a.id === state.assignedAlertId);
+    const activeData = typeof getActiveScenarioIocData === 'function' ? getActiveScenarioIocData() : { ip: '185.220.101.44' };
+    const targetIp = prefix === 'siem' && al ? (al.dstIp || al.srcIp) : activeData.ip;
+
+    if (tab === 'ws') {
+      // Añadir explicación interactiva al hacer clic en cualquier fila de la tabla Wireshark
+      const wsTable = document.getElementById(`${prefix}_wsTable`);
+      const wsView = document.getElementById(`${prefix}_view_ws`);
+      if (wsTable && wsView) {
+        let packetExplainBox = document.getElementById(`${prefix}_wsPacketBeginnerGuide`);
+        if (!packetExplainBox) {
+          packetExplainBox = document.createElement('div');
+          packetExplainBox.id = `${prefix}_wsPacketBeginnerGuide`;
+          packetExplainBox.style.cssText = 'margin-top:0.5rem; background:#091122; border:1px solid #0284c7; border-left:3px solid #38bdf8; border-radius:6px; padding:0.5rem 0.65rem; font-size:0.76rem; color:#e2e8f0;';
+          packetExplainBox.innerHTML = '👆 <strong>Consejo para principiantes:</strong> Haz clic sobre cualquiera de las filas de arriba para que te explique en español qué significa esa comunicación de red.';
+          wsView.appendChild(packetExplainBox);
+        }
+
+        wsTable.querySelectorAll('tbody tr').forEach(tr => {
+          tr.style.cursor = 'pointer';
+          tr.onclick = function () {
+            wsTable.querySelectorAll('tbody tr').forEach(r => r.style.background = '');
+            tr.style.background = '#172554';
+            const cells = tr.querySelectorAll('td');
+            const proto = cells[4]?.textContent || '';
+            const src = cells[2]?.textContent || '';
+            const dst = cells[3]?.textContent || '';
+            const info = cells[5]?.textContent || '';
+
+            let plainMeaning = '';
+            if (proto.includes('DNS')) {
+              plainMeaning = `El equipo interno (<code>${src}</code>) está preguntando al servidor DNS (<code>${dst}</code>) qué dirección IP corresponde al dominio sospechoso (como buscar un número en la agenda telefónica).`;
+            } else if (proto.includes('TCP')) {
+              const portNum = proto.split('/')[1] || '443';
+              plainMeaning = `¡Aquí está la conexión directa! El equipo <code>${src}</code> abrió un canal hacia <code>${dst}</code> usando el <strong>puerto lógico ${portNum}</strong>. Fíjate en la columna <strong>Info</strong> para ver el usuario y el indicador.`;
+            } else {
+              plainMeaning = `Intercambio de datos web (HTTP) entre <code>${src}</code> y <code>${dst}</code>. Aquí viaja la petición o respuesta final con el identificador del evento.`;
+            }
+
+            packetExplainBox.innerHTML = [
+              `\x3cstrong style="color:#38bdf8;">🔍 Radiografía de esta trama (${proto}):\x3c/strong><br>`,
+              `<span>${plainMeaning}</span><br>`,
+              `\x3cspan style="color:#fde68a; font-size:0.73rem;">📌 Dato crudo: <code>${info}</code></span>`
+            ].join('');
+          };
+        });
+      }
+
+      xrayEl.innerHTML = [
+        '\x3cdiv class="xray-console-header">',
+        '  \x3cstrong style="color:#38bdf8; font-size:0.84rem;">🩻 X-Ray Wireshark — Guía Paso a Paso Desde Cero\x3c/strong>',
+        '  \x3cspan class="xray-cmd-badge">🦈 Análisis de Paquetes</span>',
+        '\x3c/div>',
+        '\x3cdiv class="xray-step-grid">',
+        '  \x3cdiv class="xray-step-item xray-step-what">\x3cstrong>1. 📖 ¿Cómo leer esta tabla?\x3c/strong>\x3cspan><strong>Source</strong> es el equipo que inicia la comunicación; <strong>Destination</strong> es hacia dónde va; <strong>Proto</strong> indica el servicio (DNS = consulta de nombre, TCP/Puerto = conexión directa, HTTP = tráfico web).\x3c/span>\x3c/div>',
+        `  \x3cdiv class="xray-step-item xray-step-watch">\x3cstrong>2. 🎯 ¿Qué debes buscar exactamente?\x3c/strong>\x3cspan>Escribe <code>TCP</code> o <code>${targetIp}</code> en el filtro de arriba, haz clic en la fila #3 y mira la columna <strong>Destination</strong> (IP) y el número después de <code>TCP/</code> (Puerto).\x3c/span>\x3c/div>`,
+        '  \x3cdiv class="xray-step-item xray-step-next">\x3cstrong>3. 🗒️ Anota tu hallazgo:\x3c/strong>\x3cspan>Copia la IP o el puerto que descubriste en tu <strong>Cuaderno (🗒️ Evidencia &amp; Notas)</strong> abajo a la izquierda y respóndelo en el Paso 3.\x3c/span>\x3c/div>',
+        '\x3c/div>'
+      ].join('\n');
+    } else if (tab === 'logs') {
+      xrayEl.innerHTML = [
+        '\x3cdiv class="xray-console-header">',
+        '  \x3cstrong style="color:#38bdf8; font-size:0.84rem;">🩻 X-Ray SIEM / Logs — Guía Paso a Paso Desde Cero\x3c/strong>',
+        '  \x3cspan class="xray-cmd-badge">📊 Correlación de Eventos</span>',
+        '\x3c/div>',
+        '\x3cdiv class="xray-step-grid">',
+        '  \x3cdiv class="xray-step-item xray-step-what">\x3cstrong>1. 📖 ¿Cómo leer estas líneas?\x3c/strong>\x3cspan>Cada línea es un evento registrado por el servidor: <code>Host=</code> es el equipo afectado, <code>User=</code> es la cuenta de usuario involucrada e <code>indicator=</code> es la IP externa.\x3c/span>\x3c/div>',
+        '  \x3cdiv class="xray-step-item xray-step-watch">\x3cstrong>2. 🎯 ¿Qué debes filtrar?\x3c/strong>\x3cspan>Pulsa el botón <strong>WARN</strong> para ver el usuario y puerto, <strong>HIGH</strong> para ver el Host e IP, o <strong>FLAG</strong> para ver el código de custodia.\x3c/span>\x3c/div>',
+        '  \x3cdiv class="xray-step-item xray-step-next">\x3cstrong>3. 🗒️ Anota tu hallazgo:\x3c/strong>\x3cspan>Guarda el dato en tu <strong>Cuaderno (🗒️ Evidencia &amp; Notas)</strong> y pégalo en el cuadro de validación de la izquierda.\x3c/span>\x3c/div>',
+        '\x3c/div>'
+      ].join('\n');
+    } else if (tab === 'py') {
+      xrayEl.innerHTML = [
+        '\x3cdiv class="xray-console-header">',
+        '  \x3cstrong style="color:#38bdf8; font-size:0.84rem;">🩻 X-Ray Python 3 — Automatización Forense\x3c/strong>',
+        '  \x3cspan class="xray-cmd-badge">🐍 Parsing Rápido</span>',
+        '\x3c/div>',
+        '\x3cdiv class="xray-step-grid">',
+        '  \x3cdiv class="xray-step-item xray-step-what">\x3cstrong>1. 📖 ¿Para qué sirve este script?\x3c/strong>\x3cspan>Cuando hay miles de líneas de log, un analista usa Python para filtrar automáticamente solo las líneas que contienen indicadores, usuarios o banderas.\x3c/span>\x3c/div>',
+        '  \x3cdiv class="xray-step-item xray-step-watch">\x3cstrong>2. 🎯 ¿Qué debes hacer?\x3c/strong>\x3cspan>Pulsa el botón verde <strong>▶ Ejecutar Script</strong> y lee las líneas amarillas que aparecen debajo con los datos ya limpios.\x3c/span>\x3c/div>',
+        '  \x3cdiv class="xray-step-item xray-step-next">\x3cstrong>3. 🗒️ Anota tu hallazgo:\x3c/strong>\x3cspan>Toma el valor exacto (IP, usuario o bandera) de la salida amarilla y valídalo en tu tarea.\x3c/span>\x3c/div>',
+        '\x3c/div>'
+      ].join('\n');
+    }
+  };
+
+  // 3. INSTRUCCIONES CLARAS EN EL PASO 3 DE ACADEMIA (QUÉ PESTAÑA ABRIR + ANOTAR EN CUADERNO)
+  const prevRenderGuidedStep3 = window.renderActiveRoom;
+  if (typeof prevRenderGuidedStep3 === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderGuidedStep3.apply(this, arguments);
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : null;
+      const tNum = state.activeLabTaskNum || 1;
+      const currentCard = document.querySelector('#roomTasksContainer .task-card.active-step');
+      if (!room || !currentCard) return;
+
+      const key = `${room.id}-T${tNum}`;
+      const catDone = !!state.taskCatDone[key];
+      const isDone = !!state.completedTasks[key];
+      const step3 = currentCard.querySelectorAll('.step-box')[2];
+
+      if (step3 && catDone && !isDone) {
+        const qMod = (tNum - 1) % 5;
+        const toolDirections = [
+          '1️⃣ Ve a la pestaña <strong>🦈 Wireshark / PCAP</strong> arriba a la derecha, haz clic en la <strong>Fila #3 (TCP)</strong> y mira la columna <strong>Destination</strong>.<br>2️⃣ Anota esa IP en tu <strong>🗒️ Evidencia &amp; Notas</strong> (abajo a la izquierda) y escríbela aquí para validar:',
+          '1️⃣ Ve a la pestaña <strong>🦈 Wireshark / PCAP</strong>, mira la columna <strong>Proto</strong> de la Fila #3 (el número después de <code>TCP/</code>) o filtra <strong>WARN</strong> en <strong>📊 SIEM / Logs</strong>.<br>2️⃣ Anota ese número de puerto en tu <strong>🗒️ Evidencia &amp; Notas</strong> y escríbelo aquí:',
+          '1️⃣ Ve a la pestaña <strong>📊 SIEM / Logs</strong> y pulsa el filtro <strong>WARN</strong> (o ejecuta el script en <strong>🐍 Python 3</strong>) para ver el campo <code>User=...</code>.<br>2️⃣ Anota ese usuario en tu <strong>🗒️ Evidencia &amp; Notas</strong> y escríbelo aquí:',
+          '1️⃣ Ve a la pestaña <strong>📊 SIEM / Logs</strong> y pulsa el filtro <strong>HIGH</strong> para ver el campo <code>Host=...</code> al inicio del registro.<br>2️⃣ Anota ese hostname en tu <strong>🗒️ Evidencia &amp; Notas</strong> y escríbelo aquí:',
+          '1️⃣ Ejecuta <code>cat evidencia_' + tNum + '.log</code> en <strong>🖥️ Terminal / CLI</strong> o pulsa <strong>FLAG</strong> en <strong>📊 SIEM / Logs</strong>.<br>2️⃣ Copia la bandera en tu <strong>🗒️ Evidencia &amp; Notas</strong> y pégala aquí:'
+        ];
+
+        const hintDiv = step3.querySelector('div[style*="color:#94a3b8"]');
+        if (hintDiv) {
+          hintDiv.style.color = '#bae6fd';
+          hintDiv.style.lineHeight = '1.45';
+          hintDiv.innerHTML = toolDirections[qMod];
+        }
+      }
+      cleanDuplicateArrowsInHeaders();
+    };
+  }
+
+  // Exigir que el usuario haya anotado algo en su Cuaderno de Evidencia antes de validar el Paso 3 en Modo Estricto
+  const prevSubmitWithPad = window.submitTaskFlag;
+  window.submitTaskFlag = function (key, taskNum, expectedVal) {
+    if (state.strictGuidedLock) {
+      const pad = state.fieldEvidencePad || { iocs: '', cmds: '', notes: '' };
+      const hasNotes = (pad.iocs + pad.cmds + pad.notes).trim().length >= 3;
+      if (!hasNotes) {
+        if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+        showToast('🗒️ Antes de validar, abre "🗒️ Evidencia & Notas" (abajo a la izquierda) y anota el dato que encontraste.');
+        if (typeof toggleTacticalNotepad === 'function') toggleTacticalNotepad(true);
+        return;
+      }
+    }
+    if (typeof prevSubmitWithPad === 'function') prevSubmitWithPad.apply(this, arguments);
+  };
+})();
+/* ============================================================================
+   REQUISITO ALEATORIO DE INFORME TÉCNICO CALIFICADO (≥ 7/10) EN TAREAS ACADEMIA
+   ============================================================================ */
+(function initRandomMandatoryReportInAcademyTasks() {
+  state.academyMandatoryReportMap = state.academyMandatoryReportMap || {};
+  state.academyApprovedReports = state.academyApprovedReports || {};
+  state.activeAcademyReportKey = null;
+
+  // Determina de forma consistente (~30% de tareas) si una tarea exige informe técnico
+  function doesAcademyTaskRequireReport(roomId, tNum) {
+    const key = `${roomId}-T${tNum}`;
+    if (typeof state.academyMandatoryReportMap[key] === 'boolean') {
+      return state.academyMandatoryReportMap[key];
+    }
+    // Selección pseudo-aleatoria estable (aprox. 1 de cada 3-4 tareas, siempre incluyendo la Tarea 20)
+    const hash = (roomId.split('').reduce((a, c) => a + c.charCodeAt(0), 0) + tNum * 7) % 10;
+    const isReq = (tNum === 20) || (tNum > 1 && hash < 3);
+    state.academyMandatoryReportMap[key] = isReq;
+    return isReq;
+  }
+
+  // Abrir el Taller de Informes precargando los Datos Crudos de la tarea de Academia
+  window.openAcademyTaskReportWorkshop = function (roomId, tNum) {
+    const key = `${roomId}-T${tNum}`;
+    state.activeAcademyReportKey = key;
+
+    if (typeof window.openGuidedReportWorkshopModal === 'function') {
+      window.openGuidedReportWorkshopModal('siem');
+    }
+
+    const room = typeof getRoomById === 'function' ? getRoomById(roomId) : { id: roomId, title: roomId, num: 1, track: 'SOC1' };
+    const ctx = typeof getAcademyTaskContext === 'function' ? getAcademyTaskContext(roomId, tNum) : { ip: '185.220.101.44', domain: 'lab.example', url: 'https://lab.example', seed: 100 };
+    const port = [443, 22, 80, 3389, 53][ctx.seed % 5];
+    const isBenign = (tNum % 3 === 0);
+
+    const titleInp = document.getElementById('repWizTitle');
+    if (titleInp) {
+      titleInp.value = `Informe Técnico de Laboratorio — ${room.id} (Tarea ${tNum})`;
+    }
+
+    const modal = document.querySelector('#guidedReportModal .modal');
+    const rawBox = modal ? modal.querySelector('div[style*="border:1px solid #38bdf8"]') : null;
+    if (rawBox) {
+      const contentDiv = rawBox.lastElementChild;
+      if (contentDiv) {
+        contentDiv.innerHTML = [
+          `<strong>Sala / Tarea:</strong> ${room.title} · Tarea ${tNum}/20 · <strong>Clasificación:</strong> ${isBenign ? 'False Positive (Actividad Legítima)' : 'True Positive (Amenaza Confirmada)'}`,
+          `<strong>Host / Nodo:</strong> <code>srv-${room.track.toLowerCase()}-${String(room.num).padStart(2, '0')}</code> · <strong>Usuario:</strong> <code>usr_${room.num}_${tNum}</code>`,
+          `<strong>IP Objetivo:</strong> <code>${ctx.ip}</code> · <strong>Dominio / URL:</strong> <code>${ctx.domain}</code> (${ctx.url}) · <strong>Puerto:</strong> <code>${port}</code>`,
+          `<strong>Archivo Evidencia:</strong> <code>evidencia_${tNum}.log</code>`
+        ].join('<br>');
+      }
+    }
+  };
+
+  // Mostrar insignia y botón de Informe Requerido en la tarjeta de la tarea cuando aplique
+  const prevRenderAcadRep = window.renderActiveRoom;
+  if (typeof prevRenderAcadRep === 'function') {
+    window.renderActiveRoom = function () {
+      prevRenderAcadRep.apply(this, arguments);
+
+      const room = typeof getRoomById === 'function' ? getRoomById(state.activeRoomId) : null;
+      const tNum = state.activeLabTaskNum || 1;
+      const currentCard = document.querySelector('#roomTasksContainer .task-card.active-step');
+      if (!room || !currentCard) return;
+
+      const key = `${room.id}-T${tNum}`;
+      const needsReport = doesAcademyTaskRequireReport(room.id, tNum);
+      if (!needsReport) return;
+
+      const reportDone = !!state.academyApprovedReports[key];
+      const header = currentCard.querySelector('.task-header');
+      if (header && !header.querySelector('.acad-rep-badge')) {
+        const badge = document.createElement('span');
+        badge.className = `badge acad-rep-badge ${reportDone ? 'badge-closed' : 'badge-onhold'}`;
+        badge.style.marginLeft = '0.4rem';
+        badge.textContent = reportDone ? '✅ Informe Aprobado' : '📝 Informe Requerido (≥7/10)';
+        header.appendChild(badge);
+      }
+
+      const step3 = currentCard.querySelectorAll('.step-box')[2];
+      if (step3 && state.taskCatDone[key] && !state.completedTasks[key] && !step3.querySelector('.acad-rep-action-box')) {
+        const box = document.createElement('div');
+        box.className = 'acad-rep-action-box';
+        box.style.cssText = `margin-bottom:0.45rem; padding:0.45rem 0.6rem; border-radius:6px; background:${reportDone ? 'rgba(34,197,94,0.1)' : 'rgba(245,158,11,0.12)'}; border:1px solid ${reportDone ? '#22c55e' : '#f59e0b'}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.4rem; font-size:0.77rem;`;
+        box.innerHTML = reportDone
+          ? '<span style="color:#86efac;">✅ <strong>Informe técnico aprobado (≥7/10).</strong> Ya puedes validar tu respuesta final abajo.</span>'
+          : `<span style="color:#fde68a;">📝 <strong>Esta tarea exige entregar un Informe Técnico (mín. 7/10) antes de validar:</strong></span>
+             <button type="button" class="btn btn-sm btn-amber" onclick="event.stopPropagation(); openAcademyTaskReportWorkshop('${room.id}', ${tNum})">📝 Redactar y Calificar Informe</button>`;
+        step3.insertBefore(box, step3.querySelector('div[style*="display:flex"]'));
+      }
+    };
+  }
+
+  // Vincular aprobación del Taller de Informes (>= 7/10) con la tarea de Academia activa
+  const prevEvalReportAcad = window.evaluateWorkshopReportWithOllama;
+  if (typeof prevEvalReportAcad === 'function') {
+    window.evaluateWorkshopReportWithOllama = function () {
+      prevEvalReportAcad.apply(this, arguments);
+      if ((state.lastWorkshopReportScore || 0) >= 7 && state.activeAcademyReportKey) {
+        state.academyApprovedReports[state.activeAcademyReportKey] = true;
+        saveState(`Informe de academia aprobado (${state.activeAcademyReportKey})`);
+        if (typeof renderActiveRoom === 'function') renderActiveRoom();
+      }
+    };
+  }
+
+  // Bloquear cierre final de la tarea si requería informe y aún no ha sido aprobado
+  const prevSubmitTaskRep = window.submitTaskFlag;
+  window.submitTaskFlag = function (key, taskNum, expectedVal) {
+    const roomId = (key || '').split('-T')[0] || state.activeRoomId;
+    const tNum = Number(taskNum) || state.activeLabTaskNum || 1;
+
+    if (state.strictGuidedLock && doesAcademyTaskRequireReport(roomId, tNum) && !state.academyApprovedReports[key]) {
+      if (typeof playTacticalTone === 'function') playTacticalTone('critical');
+      showToast('📝 Esta tarea requiere redactar y aprobar el Informe Técnico (≥7/10) antes de validar.');
+      openAcademyTaskReportWorkshop(roomId, tNum);
+      return;
+    }
+
+    if (typeof prevSubmitTaskRep === 'function') prevSubmitTaskRep.apply(this, arguments);
+  };
+})();
+/* ============================================================================
+   FIX MÉTRICAS REALES POR HERRAMIENTA EN ARSENAL OSINT (SIN MEZCLAR DATOS)
+   ============================================================================ */
+(function fixAccuratePerToolOsintMetrics() {
+  const TOOL_SPECIFIC_VERDICTS = {
+    'AbuseIPDB': (val, isBenign) => isBenign
+      ? { headline: '🟢 LIMPIO — Confidence of Abuse: 0% (0 reportes en 90 días)', detail: `La IP ${val} no registra reportes de fuerza bruta, escaneo ni abuso en la comunidad AbuseIPDB.` }
+      : { headline: '🔴 REPORTADO — Confidence of Abuse: 96% (384 reportes de 92 usuarios)', detail: `La IP ${val} tiene actividad maliciosa reciente reportada por ataques SSH/RDP Brute-Force y sondeo de puertos.` },
+
+    'VirusTotal': (val, isBenign) => isBenign
+      ? { headline: '🟢 LIMPIO — 0/92 Security Vendors Flagged', detail: `Ningún motor de seguridad ni lista negra en VirusTotal marca a ${val} como malicioso.` }
+      : { headline: '🔴 MALICIOSO — 19/92 Security Vendors Flagged (Malicious / Phishing)', detail: `19 proveedores de inteligencia en VirusTotal clasifican a ${val} como infraestructura maliciosa activa.` },
+
+    'GreyNoise': (val, isBenign) => isBenign
+      ? { headline: '🟢 BENIGN / RIOT — Servicio Legítimo Conocido', detail: `GreyNoise identifica a ${val} como infraestructura benigna verificada (CDN, DNS público o monitoreo autorizado).` }
+      : { headline: '🔴 MALICIOUS — Escáner / Atacante Activo en Internet', detail: `Sensores globales de GreyNoise observaron a ${val} realizando escaneos masivos y explotación oportunista.` },
+
+    'Cisco Talos': (val, isBenign) => isBenign
+      ? { headline: '🟢 TRUSTED — Reputación Web/Email: Favorable', detail: `Cisco Talos Intelligence clasifica a ${val} con reputación confiable y volumen de tráfico normal.` }
+      : { headline: '🔴 UNTRUSTED — Reputación Web/Email: Maliciosa (Blocklist)', detail: `Cisco Talos incluye a ${val} en listas de bloqueo por distribución de malware o campañas de spam/C2.` },
+
+    'URLScan.io': (val, isBenign) => isBenign
+      ? { headline: '🟢 VEREDICTO LIMPIO — Sin redirecciones ni formularios sospechosos', detail: `Análisis aislado de ${val}: certificado TLS válido y sin comportamiento malicioso en el DOM.` }
+      : { headline: '🔴 VEREDICTO MALICIOSO — Clon de Login / Redirección Sospechosa', detail: `URLScan.io detectó en ${val} suplantación visual de portal corporativo y envío de credenciales a servidor externo.` },
+
+    'PhishTank': (val, isBenign) => isBenign
+      ? { headline: '🟢 NOT A PHISH — No figura como sitio de suplantación', detail: `La URL ${val} no aparece reportada como phishing activo en PhishTank.` }
+      : { headline: '🔴 VALID PHISH — Campaña de Phishing Confirmada', detail: `La comunidad de PhishTank verificó que ${val} es un sitio activo de robo de credenciales.` },
+
+    'URLhaus': (val, isBenign) => isBenign
+      ? { headline: '🟢 NOT LISTED — Sin distribución de payloads', detail: `El enlace ${val} no está registrado en la base de URLs maliciosas de abuse.ch.` }
+      : { headline: '🔴 ONLINE MALWARE URL — Tag: payload_delivery / dropper', detail: `URLhaus confirma que ${val} está sirviendo ejecutables o scripts maliciosos.` },
+
+    'Safe Browsing': (val, isBenign) => isBenign
+      ? { headline: '🟢 SAFE — Sin advertencias de ingeniería social', detail: `Google Safe Browsing clasifica a ${val} como seguro para navegación.` }
+      : { headline: '🔴 UNSAFE — Social Engineering / Phishing Detected', detail: `Google Safe Browsing bloquea ${val} por riesgo de ingeniería social o software no deseado.` },
+
+    'MalwareBazaar': (val, isBenign) => isBenign
+      ? { headline: '🟢 UNKNOWN / CLEAN — Hash no asociado a familias de malware', detail: `El hash ${val} no coincide con muestras maliciosas registradas en MalwareBazaar.` }
+      : { headline: '🔴 MATCH FOUND — Familia: InfoStealer / Loader (Firma YARA activa)', detail: `MalwareBazaar identifica el hash ${val} como muestra maliciosa confirmada con reglas YARA asociadas.` },
+
+    'ANY.RUN': (val, isBenign) => isBenign
+      ? { headline: '🟢 NO THREATS DETECTED — Ejecución limpia en Sandbox', detail: `La detonación controlada no mostró persistencia, inyección ni tráfico C2.` }
+      : { headline: '🔴 MALICIOUS ACTIVITY — Process Injection + C2 Beacon', detail: `ANY.RUN observó creación de procesos ocultos, persistencia en registro y conexión C2.` },
+
+    'CISA KEV': (val, isBenign) => isBenign
+      ? { headline: '🟢 NO LISTADO EN KEV — Sin explotación activa reportada', detail: `${val} no figura actualmente en el catálogo de vulnerabilidades explotadas activamente de CISA.` }
+      : { headline: '🔴 EN CATÁLOGO CISA KEV — Explotación Activa Confirmada', detail: `CISA confirma que ${val} está siendo explotado en ataques reales. Requiere parcheo inmediato.` },
+
+    'NVD (NIST)': (val, isBenign) => isBenign
+      ? { headline: '🟢 SEVERIDAD BAJA — CVSS v3.1: 3.1 (Low)', detail: `Ficha oficial NVD para ${val}: impacto limitado y requiere condiciones complejas.` }
+      : { headline: '🔴 SEVERIDAD CRÍTICA — CVSS v3.1: 9.8 (Critical)', detail: `Ficha oficial NVD para ${val}: explotación remota sin autenticación (AV:N/AC:L/PR:N).` }
+  };
+
+  window._runDidacticOsintQuery = function (catIdx, toolIdx) {
+    const inp = document.getElementById('osintTargetIocInp');
+    const val = (inp ? inp.value : '').trim();
+    const outBox = document.getElementById('osintSimOutputBox');
+    if (!outBox) return;
+
+    const evalBase = window.evaluateSmartOsintReputation(val);
+    if (evalBase.status === 'invalid') {
+      outBox.innerHTML = `<span style="color:#f87171; font-weight:700;">${evalBase.msg}</span>`;
+      return;
+    }
+
+    // Obtener nombre y descripción de la herramienta pulsada desde el DOM
+    const modal = document.getElementById('osintArsenalModal');
+    const cats = modal ? Array.from(modal.querySelectorAll('.spec-card-box')) : [];
+    const toolCards = cats[catIdx] ? Array.from(cats[catIdx].querySelectorAll('div[style*="border-radius:6px"]')) : [];
+    const targetCard = toolCards[toolIdx];
+    const toolName = targetCard ? targetCard.querySelector('strong').childNodes[0].textContent.trim() : 'OSINT Tool';
+    const useText = targetCard ? (targetCard.querySelector('div[style*="color:#cbd5e1"]')?.textContent || '') : '';
+
+    const isBenign = (evalBase.status === 'benign');
+    const formatter = TOOL_SPECIFIC_VERDICTS[toolName];
+    const res = formatter
+      ? formatter(val, isBenign)
+      : {
+          headline: isBenign ? `🟢 LIMPIO / BENIGNO — ${evalBase.score}` : `🔴 REPORTADO / MALICIOSO — ${evalBase.score}`,
+          detail: evalBase.detail
+        };
+
+    const color = isBenign ? '#4ade80' : '#f87171';
+    outBox.innerHTML = [
+      `<strong style="color:#38bdf8;">🔍 Consulta en ${toolName} sobre: <code style="color:#fff;">${val}</code></strong>`,
+      `<div style="color:${color}; font-weight:800; margin:0.25rem 0;">${res.headline}</div>`,
+      `<div style="color:#e2e8f0;">${res.detail}</div>`,
+      useText ? `<div style="color:#fde68a; margin-top:0.25rem; font-size:0.74rem;">📘 ${useText}</div>` : ''
+    ].join('\n');
+  };
+})();
